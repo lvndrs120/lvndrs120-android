@@ -12,10 +12,26 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.core.content.ContextCompat;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.GetCredentialException;
+
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+
+import org.json.JSONObject;
+
 public class MainActivity extends Activity {
     private WebView web;
+    private CredentialManager credentialManager;
     private static final String HOST = "lvndrs120.github.io";
     private static final String SCHEME = "com.lavndr.app";
+    private static final String GOOGLE_WEB_CLIENT_ID =
+        "166264087849-c8gejdb4q5fdh49tjaarvgsigln040du.apps.googleusercontent.com";
 
     private static String homeUrl() {
         return "https://lvndrs120.github.io/?app=1&sch=" + SCHEME + "&v=" + BuildConfig.VERSION_CODE;
@@ -24,6 +40,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(Color.parseColor("#0a0a10"));
+        credentialManager = CredentialManager.create(getBaseContext());
 
         if (android.os.Build.VERSION.SDK_INT >= 33
             && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
@@ -66,6 +83,9 @@ public class MainActivity extends Activity {
                 try { return getSharedPreferences("mkt_push", MODE_PRIVATE).getString("fcm", ""); }
                 catch (Exception ignored) { return ""; }
             }
+            @JavascriptInterface public void signIn() {
+                runOnUiThread(() -> beginGoogleSignIn());
+            }
             @JavascriptInterface public void open(String url) {
                 try {
                     final Uri uri = Uri.parse(url);
@@ -78,6 +98,24 @@ public class MainActivity extends Activity {
                                 try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
                                 catch (Exception ignored) {}
                             }
+                        });
+                    }
+                } catch (Exception ignored) {}
+            }
+        }, "LavndrApp");
+        // Keep the legacy bridge name for pages that already use it.
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface public String fcm() {
+                try { return getSharedPreferences("mkt_push", MODE_PRIVATE).getString("fcm", ""); }
+                catch (Exception ignored) { return ""; }
+            }
+            @JavascriptInterface public void open(String url) {
+                try {
+                    final Uri uri = Uri.parse(url);
+                    if ("https".equals(uri.getScheme()) && allowedHost(uri.getHost())) {
+                        runOnUiThread(() -> {
+                            try { new androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(MainActivity.this, uri); }
+                            catch (Exception e) { try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {} }
                         });
                     }
                 } catch (Exception ignored) {}
@@ -136,6 +174,71 @@ public class MainActivity extends Activity {
         } else {
             web.restoreState(state);
         }
+    }
+
+    private void beginGoogleSignIn() {
+        if (web == null || isFinishing()) return;
+        // The market page's backend binds its ID-token nonce to its configured market ID.
+        web.evaluateJavascript("(window.MKT_MID || '')", value -> {
+            try {
+                String marketId = value == null ? "" : new org.json.JSONArray("[" + value + "]").optString(0, "");
+                if (marketId.isEmpty() || "null".equals(marketId)) {
+                    showSignInError("تعذّر تجهيز تسجيل الدخول. أعد تحميل الصفحة وحاول مجدداً.");
+                    return;
+                }
+                GetGoogleIdOption googleOption = new GetGoogleIdOption.Builder()
+                    .setServerClientId(GOOGLE_WEB_CLIENT_ID)
+                    .setFilterByAuthorizedAccounts(false)
+                    .setNonce("lvnmkt-" + marketId)
+                    .build();
+                GetCredentialRequest request = new GetCredentialRequest.Builder()
+                    .addCredentialOption(googleOption)
+                    .build();
+                credentialManager.getCredentialAsync(
+                    this,
+                    request,
+                    new android.os.CancellationSignal(),
+                    ContextCompat.getMainExecutor(this),
+                    new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                        @Override public void onResult(GetCredentialResponse response) {
+                            try {
+                                Credential credential = response.getCredential();
+                                if (credential instanceof androidx.credentials.CustomCredential
+                                    && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
+                                    GoogleIdTokenCredential googleCredential =
+                                        GoogleIdTokenCredential.createFrom(((androidx.credentials.CustomCredential) credential).getData());
+                                    String token = googleCredential.getIdToken();
+                                    if (token == null || token.isEmpty()) throw new IllegalStateException("Empty Google ID token");
+                                    String js = "if(window.handleCredentialResponse){window.handleCredentialResponse({credential:"
+                                        + JSONObject.quote(token) + "});}";
+                                    if (web != null) web.evaluateJavascript(js, null);
+                                } else {
+                                    showSignInError("لم تُرجع Google بيانات تسجيل دخول صالحة. حاول مرة أخرى.");
+                                }
+                            } catch (Exception e) {
+                                showSignInError("تعذّر قراءة نتيجة تسجيل الدخول من Google.");
+                            }
+                        }
+                        @Override public void onError(GetCredentialException e) {
+                            String message = e == null ? "" : e.getMessage();
+                            if (message != null && (message.toLowerCase().contains("cancel") || message.toLowerCase().contains("user"))) return;
+                            showSignInError("تعذّر تسجيل الدخول باستخدام Google. تحقق من اتصالك ثم حاول مجدداً.");
+                        }
+                    }
+                );
+            } catch (Exception e) {
+                showSignInError("تعذّر بدء تسجيل الدخول باستخدام Google.");
+            }
+        });
+    }
+
+    private void showSignInError(String message) {
+        runOnUiThread(() -> {
+            if (web == null) return;
+            String js = "(function(){var m=document.getElementById('loginMsg');if(m)m.textContent="
+                + JSONObject.quote(message) + ";var b=document.getElementById('gsiButtonWrap');if(b)b.style.display='block';})();";
+            web.evaluateJavascript(js, null);
+        });
     }
 
     private static boolean allowedHost(String host) {
