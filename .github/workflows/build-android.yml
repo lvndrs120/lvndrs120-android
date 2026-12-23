@@ -44,8 +44,12 @@ jobs:
           [[ "$APP_VERSION_CODE" =~ ^[0-9]{1,6}$ ]] || { echo "Invalid version code"; exit 1; }
           [[ "$APP_VERSION_NAME" =~ ^[0-9A-Za-z._-]{1,20}$ ]] || { echo "Invalid version name"; exit 1; }
           [[ "$FIREBASE_API_KEY" =~ ^AIza[0-9A-Za-z_-]{30,60}$ ]] || { echo "FIREBASE_API_KEY secret is missing or invalid"; exit 1; }
+          if [[ -n "$APK_KEYSTORE_B64" ]]; then
+            [[ -n "$APK_KEYSTORE_PASS" ]] || { echo "APK_KEYSTORE_PASS is required when a release keystore is configured."; exit 1; }
+          fi
           if [[ "$PUBLISH_PUBLIC" == "true" ]]; then
             [[ -n "$APK_KEYSTORE_B64" ]] || { echo "Public publishing requires the same release keystore used to sign the currently published app."; exit 1; }
+            [[ -n "$APK_KEYSTORE_PASS" ]] || { echo "Public publishing requires APK_KEYSTORE_PASS for the existing release keystore."; exit 1; }
             [[ -n "$SITE_REPO_TOKEN" ]] || { echo "Public publishing requires SITE_REPO_TOKEN with Contents write access to lvndrs120/lvndrs120.github.io."; exit 1; }
           fi
 
