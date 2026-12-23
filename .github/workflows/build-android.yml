@@ -99,6 +99,28 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk "dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE-debug.apk"
           fi
 
+      - name: Verify release APK and AAB signatures
+        if: env.APK_KEYSTORE_B64 != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE.apk"
+          AAB="dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE.aab"
+          [[ -s "$APK" && -s "$AAB" ]] || { echo "Release APK/AAB output is missing."; exit 1; }
+
+          EXPECTED_CERT="$(keytool -exportcert -keystore "$APK_KEYSTORE_FILE" -storepass "$APK_KEYSTORE_PASS" -alias "$APK_KEY_ALIAS" | sha256sum | awk '{print toupper($1)}')"
+
+          apksigner verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apk-signature.txt"
+          APK_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-signature.txt" | head -1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          [[ -n "$APK_CERT" && "$APK_CERT" == "$EXPECTED_CERT" ]] || { echo "APK signer certificate does not match the configured release keystore."; exit 1; }
+
+          jarsigner -verify "$AAB"
+          keytool -printcert -jarfile "$AAB" > "$RUNNER_TEMP/aab-signature.txt"
+          AAB_CERT="$(sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' "$RUNNER_TEMP/aab-signature.txt" | head -1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          [[ -n "$AAB_CERT" && "$AAB_CERT" == "$EXPECTED_CERT" ]] || { echo "AAB signer certificate does not match the configured release keystore."; exit 1; }
+
+          echo "APK and AAB signatures verified; both match the configured release certificate."
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
