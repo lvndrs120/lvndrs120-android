@@ -178,58 +178,55 @@ public class MainActivity extends Activity {
 
     private void beginGoogleSignIn() {
         if (web == null || isFinishing()) return;
-        // The market page's backend binds its ID-token nonce to its configured market ID.
-        web.evaluateJavascript("(window.MKT_MID || '')", value -> {
-            try {
-                String marketId = value == null ? "" : new org.json.JSONArray("[" + value + "]").optString(0, "");
-                if (marketId.isEmpty() || "null".equals(marketId)) {
-                    showSignInError("تعذّر تجهيز تسجيل الدخول. أعد تحميل الصفحة وحاول مجدداً.");
-                    return;
-                }
-                GetGoogleIdOption googleOption = new GetGoogleIdOption.Builder()
-                    .setServerClientId(GOOGLE_WEB_CLIENT_ID)
-                    .setFilterByAuthorizedAccounts(false)
-                    .setNonce("lvnmkt-" + marketId)
-                    .build();
-                GetCredentialRequest request = new GetCredentialRequest.Builder()
-                    .addCredentialOption(googleOption)
-                    .build();
-                credentialManager.getCredentialAsync(
-                    this,
-                    request,
-                    new android.os.CancellationSignal(),
-                    ContextCompat.getMainExecutor(this),
-                    new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
-                        @Override public void onResult(GetCredentialResponse response) {
-                            try {
-                                Credential credential = response.getCredential();
-                                if (credential instanceof androidx.credentials.CustomCredential
-                                    && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
-                                    GoogleIdTokenCredential googleCredential =
-                                        GoogleIdTokenCredential.createFrom(((androidx.credentials.CustomCredential) credential).getData());
-                                    String token = googleCredential.getIdToken();
-                                    if (token == null || token.isEmpty()) throw new IllegalStateException("Empty Google ID token");
-                                    String js = "if(window.handleCredentialResponse){window.handleCredentialResponse({credential:"
-                                        + JSONObject.quote(token) + "});}";
-                                    if (web != null) web.evaluateJavascript(js, null);
-                                } else {
-                                    showSignInError("لم تُرجع Google بيانات تسجيل دخول صالحة. حاول مرة أخرى.");
+        // This bridge serves the site's ordinary Google login (dashboard, business portal and builders).
+        // Market accounts use their separate market-login.html browser handoff and market-specific nonce.
+        try {
+            GetGoogleIdOption googleOption = new GetGoogleIdOption.Builder()
+                .setServerClientId(GOOGLE_WEB_CLIENT_ID)
+                .setFilterByAuthorizedAccounts(false)
+                .build();
+            GetCredentialRequest request = new GetCredentialRequest.Builder()
+                .addCredentialOption(googleOption)
+                .build();
+            credentialManager.getCredentialAsync(
+                this,
+                request,
+                new android.os.CancellationSignal(),
+                ContextCompat.getMainExecutor(this),
+                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                    @Override public void onResult(GetCredentialResponse response) {
+                        try {
+                            Credential credential = response.getCredential();
+                            if (credential instanceof androidx.credentials.CustomCredential
+                                && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
+                                GoogleIdTokenCredential googleCredential =
+                                    GoogleIdTokenCredential.createFrom(((androidx.credentials.CustomCredential) credential).getData());
+                                String token = googleCredential.getIdToken();
+                                if (token == null || token.isEmpty()) throw new IllegalStateException("Empty Google ID token");
+                                String js = "(function(){if(typeof window.handleCredentialResponse!=='function')return false;"
+                                    + "window.handleCredentialResponse({credential:" + JSONObject.quote(token) + "});return true;})()";
+                                if (web != null) {
+                                    web.evaluateJavascript(js, result -> {
+                                        if ("false".equals(result)) showSignInError("تعذّر إكمال تسجيل الدخول في هذه الصفحة. أعد تحميلها وحاول مجدداً.");
+                                    });
                                 }
-                            } catch (Exception e) {
-                                showSignInError("تعذّر قراءة نتيجة تسجيل الدخول من Google.");
+                            } else {
+                                showSignInError("لم تُرجع Google بيانات تسجيل دخول صالحة. حاول مرة أخرى.");
                             }
-                        }
-                        @Override public void onError(GetCredentialException e) {
-                            String message = e == null ? "" : e.getMessage();
-                            if (message != null && (message.toLowerCase().contains("cancel") || message.toLowerCase().contains("user"))) return;
-                            showSignInError("تعذّر تسجيل الدخول باستخدام Google. تحقق من اتصالك ثم حاول مجدداً.");
+                        } catch (Exception e) {
+                            showSignInError("تعذّر قراءة نتيجة تسجيل الدخول من Google.");
                         }
                     }
-                );
-            } catch (Exception e) {
-                showSignInError("تعذّر بدء تسجيل الدخول باستخدام Google.");
-            }
-        });
+                    @Override public void onError(GetCredentialException e) {
+                        String message = e == null ? "" : e.getMessage();
+                        if (message != null && (message.toLowerCase().contains("cancel") || message.toLowerCase().contains("user"))) return;
+                        showSignInError("تعذّر تسجيل الدخول باستخدام Google. تحقق من اتصالك ثم حاول مجدداً.");
+                    }
+                }
+            );
+        } catch (Exception e) {
+            showSignInError("تعذّر بدء تسجيل الدخول باستخدام Google.");
+        }
     }
 
     private void showSignInError(String message) {
