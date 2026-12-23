@@ -148,7 +148,6 @@ jobs:
           GH_TOKEN: ${{ secrets.SITE_REPO_TOKEN }}
         run: |
           TAG="app-v$APP_VERSION_CODE"
-          gh release delete "$TAG" --repo lvndrs120/lvndrs120.github.io --yes --cleanup-tag >/dev/null 2>&1 || true
           gh release create "$TAG" "dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE.apk" \
             --repo lvndrs120/lvndrs120.github.io \
             --title "LAVNDR120 $APP_VERSION_NAME ($APP_VERSION_CODE)" \
