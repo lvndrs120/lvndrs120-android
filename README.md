@@ -20,7 +20,22 @@
 
 ## البناء
 
-يُحفظ مصدر Android هنا كمشروع Gradle دائم. ملف البناء اليدوي موجود في `.github/workflows/build-android.yml`، ويحتاج أسرار GitHub التالية: `FIREBASE_API_KEY` (مطلوب للإشعارات)، و`APK_KEYSTORE_B64` و`APK_KEYSTORE_PASS` و`APK_KEY_PASS` (اختيارية للتوقيع بإصدار Release). إذا لم يُضف keystore، ينتج البناء APK تجريبياً بتوقيع Debug. لا تُحفظ قيم الأسرار داخل الملفات.
+يُحفظ مصدر Android هنا كمشروع Gradle دائم. ملف البناء اليدوي موجود في `.github/workflows/build-android.yml`، وفحص التجميع في `.github/workflows/verify-android.yml`.
+
+### أسرار GitHub المطلوبة
+
+- `FIREBASE_API_KEY`: مطلوب لتفعيل Firebase Cloud Messaging.
+- `APK_KEYSTORE_B64` و`APK_KEYSTORE_PASS` و`APK_KEY_PASS`: مفتاح التوقيع نفسه المستخدم في النسخة العامة الحالية. لا تستخدم مفتاحاً جديداً إذا كان المطلوب أن تكون النسخة الجديدة قابلة للتثبيت كتحديث فوق النسخة القديمة.
+- `SITE_REPO_TOKEN`: مطلوب فقط عند اختيار `publish_public=true`؛ يجب أن يمنح صلاحية Contents: write على `lvndrs120/lvndrs120.github.io`.
+
+إذا لم يتوفر keystore، ينتج البناء اليدوي APK بتوقيع Debug للاختبار فقط، ولا يسمح مسار النشر العام باستخدامه.
+
+### البناء والتوزيع
+
+- `verify-android.yml` يفحص تجميع Debug تلقائياً عند تغييرات `main`، ولا ينشر شيئاً.
+- `build-android.yml` يبني APK يدوياً ويرفعه كـ Artifact خاص افتراضياً.
+- خيار `publish_public` مغلق افتراضياً. عند تفعيله يحدّث `LAVNDR120.apk` و`app-version.json` في مستودع الموقع العام، وينشئ GitHub Release هناك. يتحقق من أن `versionCode` أعلى من الإصدار العام الحالي.
+- هذا المستودع لا يغير الموقع الحي بمجرد حفظ الملفات أو البناء؛ النشر لا يحدث إلا بتشغيل يدوي مع تفعيل الخيار وتوفير الأسرار المطلوبة.
 
 ## التوزيع
 
