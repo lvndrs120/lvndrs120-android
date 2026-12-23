@@ -3,6 +3,10 @@ plugins { id 'com.android.application' }
 def appVersionCode = (project.findProperty('appVersionCode') ?: '7').toString().toInteger()
 def appVersionName = (project.findProperty('appVersionName') ?: '2.5').toString()
 def firebaseApiKey = System.getenv('FIREBASE_API_KEY') ?: ''
+def releaseKeystore = System.getenv('APK_KEYSTORE_FILE')
+def releaseStorePassword = System.getenv('APK_KEYSTORE_PASS') ?: ''
+def releaseKeyPassword = System.getenv('APK_KEY_PASS') ?: releaseStorePassword
+def releaseKeyAlias = System.getenv('APK_KEY_ALIAS') ?: ''
 
 android {
     namespace 'com.lavndr.app'
@@ -14,7 +18,7 @@ android {
         targetSdk 34
         versionCode appVersionCode
         versionName appVersionName
-        buildConfigField 'String', 'FIREBASE_API_KEY', '"' + firebaseApiKey.replace('\\', '\\\\').replace('"', '\\\"') + '"'
+        buildConfigField 'String', 'FIREBASE_API_KEY', '"' + firebaseApiKey.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"') + '"'
     }
 
     buildFeatures { buildConfig true }
@@ -24,8 +28,22 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    signingConfigs {
+        if (releaseKeystore) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
-        release { minifyEnabled false }
+        release {
+            minifyEnabled false
+            if (releaseKeystore) signingConfig signingConfigs.release
+        }
         debug { }
     }
 }
