@@ -20,7 +20,7 @@
 
 ## البناء
 
-يُحفظ مصدر Android هنا كمشروع Gradle دائم. إعدادات التوقيع ومفتاح Firebase تُمرر وقت البناء من GitHub Actions Secrets ولا تُحفظ في ملفات المستودع.
+يُحفظ مصدر Android هنا كمشروع Gradle دائم. ملف البناء اليدوي موجود في `.github/workflows/build-android.yml`، ويحتاج أسرار GitHub التالية: `FIREBASE_API_KEY` (مطلوب للإشعارات)، و`APK_KEYSTORE_B64` و`APK_KEYSTORE_PASS` و`APK_KEY_PASS` (اختيارية للتوقيع بإصدار Release). إذا لم يُضف keystore، ينتج البناء APK تجريبياً بتوقيع Debug. لا تُحفظ قيم الأسرار داخل الملفات.
 
 ## التوزيع
 
