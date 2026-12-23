@@ -1,4 +1,4 @@
-name: Build LAVNDR120 Android APK
+name: Build LAVNDR120 Android APK and AAB
 
 on:
   workflow_dispatch:
@@ -62,14 +62,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.13"
 
       - name: Install Android SDK packages
         shell: bash
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
 
       - name: Prepare release signing
@@ -83,26 +83,27 @@ jobs:
             echo "APK_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
             echo "APK_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
           else
-            echo "No release keystore configured; building a debug-signed APK. This artifact is for testing only."
+            echo "No release keystore configured; building a debug-signed APK. This artifact is for testing only and no Play AAB will be produced."
           fi
 
-      - name: Build APK
+      - name: Build APK and Google Play AAB
         shell: bash
         run: |
           mkdir -p dist
-          if [[ -n "$APK_KEYSTORE_FILE" ]]; then
-            gradle --no-daemon -PappVersionName="$APP_VERSION_NAME" -PappVersionCode="$APP_VERSION_CODE" assembleRelease
+          if [[ -n "$APK_KEYSTORE_B64" ]]; then
+            gradle --no-daemon -PappVersionName="$APP_VERSION_NAME" -PappVersionCode="$APP_VERSION_CODE" assembleRelease bundleRelease
             cp app/build/outputs/apk/release/app-release.apk "dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE.apk"
+            cp app/build/outputs/bundle/release/app-release.aab "dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE.aab"
           else
             gradle --no-daemon -PappVersionName="$APP_VERSION_NAME" -PappVersionCode="$APP_VERSION_CODE" assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk "dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE-debug.apk"
           fi
 
-      - name: Upload build artifact
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: LAVNDR120-${{ inputs.version_name }}-${{ inputs.version_code }}
-          path: dist/*.apk
+          path: dist/*
           if-no-files-found: error
           retention-days: 30
 
@@ -120,7 +121,7 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import json, os, sys
+          import json, os
           current = json.load(open("app-version.json", encoding="utf-8"))
           old_code = int(current.get("versionCode", 0))
           new_code = int(os.environ["APP_VERSION_CODE"])
