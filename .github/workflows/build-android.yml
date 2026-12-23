@@ -4,13 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "App version name (for example 2.5)"
+        description: "App version name (for example 2.6)"
         required: true
         default: "2.5"
       version_code:
-        description: "Android version code; must be greater than the previous release"
+        description: "Android version code; for public publishing it must exceed the current public version"
         required: true
         default: "7"
+      publish_public:
+        description: "Publish this APK to the public website download path"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -29,14 +34,20 @@ jobs:
       APK_KEY_PASS: ${{ secrets.APK_KEY_PASS }}
       APP_VERSION_NAME: ${{ inputs.version_name }}
       APP_VERSION_CODE: ${{ inputs.version_code }}
+      PUBLISH_PUBLIC: ${{ inputs.publish_public }}
+      SITE_REPO_TOKEN: ${{ secrets.SITE_REPO_TOKEN }}
 
     steps:
-      - name: Validate build inputs
+      - name: Validate build inputs and publish prerequisites
         shell: bash
         run: |
           [[ "$APP_VERSION_CODE" =~ ^[0-9]{1,6}$ ]] || { echo "Invalid version code"; exit 1; }
           [[ "$APP_VERSION_NAME" =~ ^[0-9A-Za-z._-]{1,20}$ ]] || { echo "Invalid version name"; exit 1; }
           [[ "$FIREBASE_API_KEY" =~ ^AIza[0-9A-Za-z_-]{30,60}$ ]] || { echo "FIREBASE_API_KEY secret is missing or invalid"; exit 1; }
+          if [[ "$PUBLISH_PUBLIC" == "true" ]]; then
+            [[ -n "$APK_KEYSTORE_B64" ]] || { echo "Public publishing requires the same release keystore used to sign the currently published app."; exit 1; }
+            [[ -n "$SITE_REPO_TOKEN" ]] || { echo "Public publishing requires SITE_REPO_TOKEN with Contents write access to lvndrs120/lvndrs120.github.io."; exit 1; }
+          fi
 
       - uses: actions/checkout@v4
 
@@ -57,7 +68,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
 
-      - name: Prepare release signing (when configured)
+      - name: Prepare release signing
         shell: bash
         run: |
           if [[ -n "$APK_KEYSTORE_B64" ]]; then
@@ -68,19 +79,18 @@ jobs:
             echo "APK_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
             echo "APK_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
           else
-            echo "No release keystore configured; building a debug-signed APK."
+            echo "No release keystore configured; building a debug-signed APK. This artifact is for testing only."
           fi
 
       - name: Build APK
         shell: bash
         run: |
+          mkdir -p dist
           if [[ -n "$APK_KEYSTORE_FILE" ]]; then
             gradle --no-daemon -PappVersionName="$APP_VERSION_NAME" -PappVersionCode="$APP_VERSION_CODE" assembleRelease
-            mkdir -p dist
             cp app/build/outputs/apk/release/app-release.apk "dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE.apk"
           else
             gradle --no-daemon -PappVersionName="$APP_VERSION_NAME" -PappVersionCode="$APP_VERSION_CODE" assembleDebug
-            mkdir -p dist
             cp app/build/outputs/apk/debug/app-debug.apk "dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE-debug.apk"
           fi
 
@@ -91,3 +101,55 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Checkout public website repository
+        if: inputs.publish_public
+        uses: actions/checkout@v4
+        with:
+          repository: lvndrs120/lvndrs120.github.io
+          token: ${{ secrets.SITE_REPO_TOKEN }}
+          path: public-site
+
+      - name: Validate public version and prepare public download
+        if: inputs.publish_public
+        working-directory: public-site
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          current = json.load(open("app-version.json", encoding="utf-8"))
+          old_code = int(current.get("versionCode", 0))
+          new_code = int(os.environ["APP_VERSION_CODE"])
+          if new_code <= old_code:
+              raise SystemExit(f"Refusing public publish: versionCode {new_code} must be greater than current public versionCode {old_code}")
+          PY
+          cp "../dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE.apk" LAVNDR120.apk
+          python3 - <<'PY'
+          import json, os
+          data = {
+              "versionName": os.environ["APP_VERSION_NAME"],
+              "versionCode": int(os.environ["APP_VERSION_CODE"]),
+              "apkUrl": "https://lvndrs120.github.io/LAVNDR120.apk",
+              "notes": ""
+          }
+          with open("app-version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+          git config user.name "lavndr-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add LAVNDR120.apk app-version.json
+          git commit -m "LAVNDR120 app $APP_VERSION_NAME ($APP_VERSION_CODE)"
+          git push
+
+      - name: Publish public GitHub Release
+        if: inputs.publish_public
+        env:
+          GH_TOKEN: ${{ secrets.SITE_REPO_TOKEN }}
+        run: |
+          TAG="app-v$APP_VERSION_CODE"
+          gh release delete "$TAG" --repo lvndrs120/lvndrs120.github.io --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create "$TAG" "dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE.apk" \
+            --repo lvndrs120/lvndrs120.github.io \
+            --title "LAVNDR120 $APP_VERSION_NAME ($APP_VERSION_CODE)" \
+            --notes "LAVNDR120 app $APP_VERSION_NAME" --latest=false
