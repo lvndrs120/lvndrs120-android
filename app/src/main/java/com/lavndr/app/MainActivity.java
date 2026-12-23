@@ -139,7 +139,7 @@ public class MainActivity extends Activity {
     }
 
     private static boolean allowedHost(String host) {
-        return HOST.equals(host) || "www.lvndrs120.github.io".equals(host);
+        return HOST.equals(host);
     }
 
     private String deepUrl(Intent intent) {
