@@ -10,15 +10,15 @@ def releaseKeyAlias = System.getenv('APK_KEY_ALIAS') ?: ''
 
 android {
     namespace 'com.lavndr.app'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.lavndr.app'
         minSdk 24
-        targetSdk 34
+        targetSdk 36
         versionCode appVersionCode
         versionName appVersionName
-                buildConfigField 'String', 'FIREBASE_API_KEY', '"' + firebaseApiKey + '"'
+        buildConfigField 'String', 'FIREBASE_API_KEY', '"' + firebaseApiKey + '"'
     }
 
     buildFeatures { buildConfig true }
