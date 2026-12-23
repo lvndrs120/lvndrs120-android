@@ -14,9 +14,12 @@ import android.webkit.WebViewClient;
 
 public class MainActivity extends Activity {
     private WebView web;
-    private static final String HOME = "https://lvndrs120.github.io/?app=1&sch=com.lavndr.app&v=7";
     private static final String HOST = "lvndrs120.github.io";
     private static final String SCHEME = "com.lavndr.app";
+
+    private static String homeUrl() {
+        return "https://lvndrs120.github.io/?app=1&sch=" + SCHEME + "&v=" + BuildConfig.VERSION_CODE;
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -52,7 +55,7 @@ public class MainActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        try { settings.setUserAgentString(settings.getUserAgentString() + " LavndrApp/LAVNDR120/7"); }
+        try { settings.setUserAgentString(settings.getUserAgentString() + " LavndrApp/LAVNDR120/" + BuildConfig.VERSION_CODE); }
         catch (Exception ignored) {}
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -129,7 +132,7 @@ public class MainActivity extends Activity {
 
         if (state == null) {
             String deepLink = deepUrl(getIntent());
-            web.loadUrl(deepLink != null ? deepLink : HOME);
+            web.loadUrl(deepLink != null ? deepLink : homeUrl());
         } else {
             web.restoreState(state);
         }
@@ -145,7 +148,8 @@ public class MainActivity extends Activity {
             if (data == null || !SCHEME.equals(data.getScheme())) return null;
             String code = data.getQueryParameter("c");
             if (code == null || !code.matches("[a-f0-9]{12}")) return null;
-            return HOME + (HOME.contains("?") ? "&" : "?") + "hc=" + code;
+            String home = homeUrl();
+            return home + (home.contains("?") ? "&" : "?") + "hc=" + code;
         } catch (Exception ignored) { return null; }
     }
 
