@@ -18,7 +18,7 @@ android {
         targetSdk 34
         versionCode appVersionCode
         versionName appVersionName
-        buildConfigField 'String', 'FIREBASE_API_KEY', '"' + firebaseApiKey.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"') + '"'
+                buildConfigField 'String', 'FIREBASE_API_KEY', '"' + firebaseApiKey + '"'
     }
 
     buildFeatures { buildConfig true }
