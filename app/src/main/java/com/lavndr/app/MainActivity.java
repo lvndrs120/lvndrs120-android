@@ -12,6 +12,18 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebChromeClient;
+import android.webkit.ValueCallback;
+import android.os.Handler;
+import android.os.Looper;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.io.OutputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.security.MessageDigest;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import androidx.core.content.ContextCompat;
 import androidx.credentials.Credential;
@@ -34,6 +46,18 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private WebView web;
+    private ValueCallback<Uri[]> fileChooserCallback;
+    private static final int REQUEST_FILE_CHOOSER = 1208;
+    private final Handler pushHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService pushExecutor = Executors.newSingleThreadExecutor();
+    private final Runnable pushPoll = new Runnable() { @Override public void run() { registerPushFromPage(); pushHandler.postDelayed(this, 5000); } };
+    private volatile String fcmToken = "";
+    private volatile String tokenError = "";
+    private volatile String lastRegister = "not_attempted";
+    private volatile String registeringPair = "";
+    private volatile boolean hasSessionToken = false;
+    private static MainActivity activeInstance;
+    private static final String PUSH_URL = "https://weathered-rice-9b91.omsomer1.workers.dev?action=register_device";
     private static final int REQUEST_GOOGLE_AUTH = 1207;
     private boolean googleAuthorizationPending = false;
     private CredentialManager credentialManager;
@@ -48,6 +72,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        activeInstance = this;
         getWindow().setStatusBarColor(Color.parseColor("#0a0a10"));
         credentialManager = CredentialManager.create(getBaseContext());
 
@@ -63,8 +88,10 @@ public class MainActivity extends Activity {
                     .addOnCompleteListener(new com.google.android.gms.tasks.OnCompleteListener<String>() {
                         @Override public void onComplete(com.google.android.gms.tasks.Task<String> task) {
                             if (task.isSuccessful() && task.getResult() != null) {
-                                getSharedPreferences("mkt_push", MODE_PRIVATE).edit()
-                                    .putString("fcm", task.getResult()).apply();
+                                fcmToken = task.getResult();
+                                getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("fcm", fcmToken).apply();
+                                tokenError = "";
+                                registerPushFromPage();
                             }
                         }
                     });
@@ -88,6 +115,8 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(Color.parseColor("#0a0a10"));
 
         web.addJavascriptInterface(new Object() {
+            @JavascriptInterface public String pushRetry() { runOnUiThread(() -> retryPushRegistration()); return "started"; }
+            @JavascriptInterface public String pushStatus() { return pushStatusJson(); }
             @JavascriptInterface public String fcm() {
                 try { return getSharedPreferences("mkt_push", MODE_PRIVATE).getString("fcm", ""); }
                 catch (Exception ignored) { return ""; }
@@ -135,10 +164,16 @@ public class MainActivity extends Activity {
         }, "LavndrMkt");
 
         web.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
+                if (fileChooserCallback != null) { fileChooserCallback.onReceiveValue(null); fileChooserCallback = null; }
+                fileChooserCallback = callback;
+                try { startActivityForResult(params.createIntent(), REQUEST_FILE_CHOOSER); return true; }
+                catch (Exception e) { fileChooserCallback.onReceiveValue(null); fileChooserCallback = null; return true; }
+            }
             @Override public boolean onJsAlert(WebView view, String url, String message, final android.webkit.JsResult result) {
                 if (isFinishing()) { result.cancel(); return true; }
                 new android.app.AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setMessage(message == null ? "" : message)
+                    .setTitle("LAVNDR120").setMessage(message == null ? "" : message)
                     .setPositiveButton("حسناً", (dialog, which) -> result.confirm())
                     .setOnCancelListener(dialog -> result.cancel()).show();
                 return true;
@@ -157,7 +192,7 @@ public class MainActivity extends Activity {
                 final android.widget.EditText input = new android.widget.EditText(MainActivity.this);
                 input.setText(defaultValue == null ? "" : defaultValue);
                 new android.app.AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setMessage(message == null ? "" : message).setView(input)
+                    .setTitle("LAVNDR120").setMessage(message == null ? "" : message).setView(input)
                     .setPositiveButton("حسناً", (dialog, which) -> result.confirm(input.getText().toString()))
                     .setNegativeButton("إلغاء", (dialog, which) -> result.cancel())
                     .setOnCancelListener(dialog -> result.cancel()).show();
@@ -168,6 +203,11 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
+                String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
+                if (path.endsWith(".apk") || path.endsWith(".pdf")) {
+                    try { Intent external = new Intent(Intent.ACTION_VIEW, uri); external.setDataAndType(uri, path.endsWith(".apk") ? "application/vnd.android.package-archive" : "application/pdf"); startActivity(external); } catch (Exception ignored) {}
+                    return true;
+                }
                 if ("https".equals(uri.getScheme()) && allowedHost(uri.getHost())) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
                 return true;
@@ -186,7 +226,53 @@ public class MainActivity extends Activity {
         } else {
             web.restoreState(state);
         }
+        pushHandler.postDelayed(pushPoll, 2500);
     }
+
+    private void retryPushRegistration() {
+        if (!App.initFirebase(this)) { tokenError = App.initError; lastRegister = "firebase_unavailable"; return; }
+        com.google.firebase.messaging.FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+            if (!task.isSuccessful() || task.getResult() == null) { tokenError = task.getException() == null ? "token_unavailable" : String.valueOf(task.getException().getMessage()); lastRegister = "token_error"; return; }
+            fcmToken = task.getResult(); tokenError = ""; getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("fcm", fcmToken).apply(); registerPushFromPage();
+        });
+    }
+    private void registerPushFromPage() {
+        if (web == null || isFinishing()) return;
+        web.evaluateJavascript("(function(){try{return JSON.stringify({token:sessionStorage.getItem('mkv2_token')||'',email:sessionStorage.getItem('mkv2_email')||''})}catch(e){return '{}'}})()", value -> {
+            try {
+                Object decoded = new org.json.JSONTokener(value == null ? "null" : value).nextValue();
+                String raw = decoded instanceof String ? (String) decoded : "{}";
+                JSONObject session = new JSONObject(raw); String sessionToken = session.optString("token", "");
+                hasSessionToken = !sessionToken.isEmpty(); if (!hasSessionToken || fcmToken.isEmpty()) return;
+                String key = digest(sessionToken + ":" + fcmToken);
+                if (key.equals(getSharedPreferences("mkt_push", MODE_PRIVATE).getString("registered_pair", "")) || key.equals(registeringPair)) return;
+                registeringPair = key; pushExecutor.execute(() -> postPushRegistration(sessionToken, fcmToken, key));
+            } catch (Exception ignored) {}
+        });
+    }
+    private void postPushRegistration(String sessionToken, String token, String key) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(PUSH_URL).openConnection(); connection.setRequestMethod("POST"); connection.setConnectTimeout(15000); connection.setReadTimeout(15000); connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "text/plain;charset=utf-8"); connection.setRequestProperty("Authorization", "Bearer " + sessionToken);
+            JSONObject body = new JSONObject(); body.put("action", "register_device"); body.put("token", sessionToken); body.put("fcmToken", token);
+            try (OutputStream os = connection.getOutputStream()) { os.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+            int status = connection.getResponseCode(); java.io.InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream(); StringBuilder response = new StringBuilder();
+            if (stream != null) try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) response.append(line); }
+            JSONObject result = new JSONObject(response.toString());
+            if (status >= 200 && status < 300 && !result.has("error")) { getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("registered_pair", key).apply(); lastRegister = "success"; }
+            else lastRegister = "http_" + status + ":" + result.optString("error", "registration_failed");
+        } catch (Exception e) { lastRegister = "network_error:" + String.valueOf(e.getMessage()); }
+        finally { if (connection != null) connection.disconnect(); registeringPair = ""; }
+    }
+    private static String digest(String value) { try { byte[] b = MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)); StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format(java.util.Locale.ROOT, "%02x", x)); return s.toString(); } catch (Exception e) { return String.valueOf(value.hashCode()); } }
+    private String pushStatusJson() {
+        JSONObject out = new JSONObject();
+        try { out.put("firebaseInit", App.firebaseInit); out.put("initError", App.initError); out.put("token", fcmToken.isEmpty() ? getSharedPreferences("mkt_push", MODE_PRIVATE).getString("fcm", "") : fcmToken); out.put("tokenError", tokenError); out.put("lastRegister", lastRegister); out.put("hasSessionToken", hasSessionToken); out.put("notificationsAllowed", android.os.Build.VERSION.SDK_INT < 33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == android.content.pm.PackageManager.PERMISSION_GRANTED); } catch (Exception ignored) {}
+        return out.toString();
+    }
+    public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(); }); }
+    @Override protected void onResume() { super.onResume(); registerPushFromPage(); }
 
     private void beginGoogleSignIn() {
         if (web == null || isFinishing()) return;
@@ -322,6 +408,18 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_FILE_CHOOSER) {
+            if (fileChooserCallback != null) {
+                Uri[] selected = null;
+                if (resultCode == RESULT_OK && data != null) {
+                    android.content.ClipData clip = data.getClipData();
+                    if (clip != null && clip.getItemCount() > 0) { selected = new Uri[clip.getItemCount()]; for (int i = 0; i < clip.getItemCount(); i++) selected[i] = clip.getItemAt(i).getUri(); }
+                    else if (data.getData() != null) selected = new Uri[]{data.getData()};
+                }
+                fileChooserCallback.onReceiveValue(selected); fileChooserCallback = null;
+            }
+            return;
+        }
         if (requestCode != REQUEST_GOOGLE_AUTH) return;
         googleAuthorizationPending = false;
         if (resultCode != RESULT_OK || data == null) {
@@ -379,8 +477,12 @@ public class MainActivity extends Activity {
         if (web != null) web.saveState(outState);
     }
 
-    @Override public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+    @Override protected void onDestroy() {
+        pushHandler.removeCallbacksAndMessages(null);
+        if (fileChooserCallback != null) { fileChooserCallback.onReceiveValue(null); fileChooserCallback = null; }
+        if (web != null) { web.stopLoading(); web.removeAllViews(); web.destroy(); web = null; }
+        if (activeInstance == this) activeInstance = null;
+        pushExecutor.shutdownNow(); super.onDestroy();
     }
+    @Override public void onBackPressed() { if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
 }

@@ -12,14 +12,17 @@ import java.util.Map;
 public class PushService extends FirebaseMessagingService {
     @Override public void onNewToken(String token) {
         getSharedPreferences("mkt_push", Context.MODE_PRIVATE).edit().putString("fcm", token).apply();
+        MainActivity.onFcmTokenChanged(token);
     }
 
     @Override public void onMessageReceived(RemoteMessage msg) {
         Map<String, String> data = msg.getData();
-        String title = data.get("title");
-        String body = data.get("body");
-        if (title == null) title = getString(R.string.app_name);
-        if (body == null || body.isEmpty()) return;
+        RemoteMessage.Notification remote = msg.getNotification();
+        String title = remote != null && remote.getTitle() != null ? remote.getTitle() : data.get("title");
+        String body = remote != null && remote.getBody() != null ? remote.getBody() : data.get("body");
+        if (body == null || body.isEmpty()) body = data.get("msg");
+        if (title == null || title.trim().isEmpty()) title = "LAVNDR120";
+        if (body == null) body = "";
 
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -32,6 +35,7 @@ public class PushService extends FirebaseMessagingService {
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(data.getOrDefault("category", NotificationCompat.CATEGORY_MESSAGE))
             .setAutoCancel(true)
             .setContentIntent(pi);
         try {
