@@ -42,8 +42,8 @@ jobs:
           version_code = max(public_code + 1, 13 + run_number)
           version_name = str(current.get("versionName") or "2.5")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
-              env.write(f"APP_VERSION_NAME={version_name}\\n")
-              env.write(f"APP_VERSION_CODE={version_code}\\n")
+              env.write(f"APP_VERSION_NAME={version_name}\n")
+              env.write(f"APP_VERSION_CODE={version_code}\n")
           print(f"Automatic app version: {version_name} (code {version_code})")
           PY
 
