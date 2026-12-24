@@ -5,6 +5,11 @@ import android.content.Intent;
 import android.content.IntentSender;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import java.util.HashSet;
+import java.util.Set;
 import android.os.Bundle;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
@@ -56,6 +61,13 @@ public class MainActivity extends Activity {
     private volatile String lastRegister = "not_attempted";
     private volatile String registeringPair = "";
     private volatile boolean hasSessionToken = false;
+    private volatile boolean online = true;
+    private volatile boolean offlinePageShowing = false;
+    private String lastPageUrl = "";
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private final Set<String> sessionRestoreAttempted = new HashSet<>();
+    private final Runnable sessionSavePoll = new Runnable() { @Override public void run() { saveSessionFromPage(); pushHandler.postDelayed(this, 15000); } };
     private static MainActivity activeInstance;
     private static final String PUSH_URL = "https://weathered-rice-9b91.omsomer1.workers.dev?action=register_device";
     private static final int REQUEST_GOOGLE_AUTH = 1207;
@@ -99,6 +111,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
 
         web = new WebView(this);
+        connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        online = hasInternetConnection();
         setContentView(web);
         web.setOnApplyWindowInsetsListener((view, insets) -> {
             view.setPadding(0, insets.getSystemWindowInsetTop(), 0, insets.getSystemWindowInsetBottom());
@@ -112,11 +126,16 @@ public class MainActivity extends Activity {
         catch (Exception ignored) {}
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setCacheMode(online ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
         web.setBackgroundColor(Color.parseColor("#0a0a10"));
 
         web.addJavascriptInterface(new Object() {
             @JavascriptInterface public String pushRetry() { runOnUiThread(() -> retryPushRegistration()); return "started"; }
             @JavascriptInterface public String pushStatus() { return pushStatusJson(); }
+            @JavascriptInterface public void retry() { runOnUiThread(() -> retryCurrentPage()); }
+            @JavascriptInterface public String getSavedSession() { return isTrustedOrigin() ? getSharedPreferences("web_session", MODE_PRIVATE).getString("builder_session", "{}") : "{}"; }
+            @JavascriptInterface public void saveSession(String value) { if (isTrustedOrigin()) saveSessionJson(value); }
+            @JavascriptInterface public void clearSavedSession() { if (isTrustedOrigin()) getSharedPreferences("web_session", MODE_PRIVATE).edit().remove("builder_session").apply(); }
             @JavascriptInterface public String fcm() {
                 try { return getSharedPreferences("mkt_push", MODE_PRIVATE).getString("fcm", ""); }
                 catch (Exception ignored) { return ""; }
@@ -201,6 +220,8 @@ public class MainActivity extends Activity {
         });
 
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { super.onPageStarted(view, url, favicon); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { lastPageUrl=url; offlinePageShowing=false; } }
+            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} } }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
@@ -214,8 +235,9 @@ public class MainActivity extends Activity {
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
-                    view.loadData("<html dir='rtl'><body style='background:#0a0a10;color:#fff;font-family:sans-serif;text-align:center;padding-top:30vh'><h3>لا يوجد اتصال بالإنترنت</h3><p>تحقق من الاتصال ثم أعد فتح التطبيق</p></body></html>",
-                        "text/html; charset=utf-8", null);
+                    lastPageUrl=request.getUrl().toString(); offlinePageShowing=true; view.getSettings().setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
+                    String html="<html dir='rtl'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='margin:0;background:#04040A;color:#fff;font-family:sans-serif;text-align:center;padding:25vh 24px'><h2 style='color:#C9A84C'>LAVNDR120</h2><p>لا يوجد اتصال بالإنترنت</p><button onclick='if(window.LavndrApp)LavndrApp.retry()' style='background:#C9A84C;color:#17120a;border:0;border-radius:12px;padding:13px 28px;font-size:16px'>إعادة المحاولة</button></body></html>";
+                    view.loadDataWithBaseURL("https://lvndrs120.github.io/__offline__/",html,"text/html; charset=utf-8","UTF-8",null);
                 }
             }
         });
@@ -227,7 +249,20 @@ public class MainActivity extends Activity {
             web.restoreState(state);
         }
         pushHandler.postDelayed(pushPoll, 2500);
+        pushHandler.postDelayed(sessionSavePoll, 5000);
+        monitorDefaultNetwork();
     }
+
+    private boolean isTrustedUrl(String v){try{Uri u=Uri.parse(v);return "https".equals(u.getScheme())&&HOST.equals(u.getHost());}catch(Exception e){return false;}}
+    private boolean isTrustedOrigin(){return web!=null&&isTrustedUrl(web.getUrl());}
+    private boolean hasInternetConnection(){try{Network n=connectivityManager==null?null:connectivityManager.getActiveNetwork();NetworkCapabilities c=n==null?null:connectivityManager.getNetworkCapabilities(n);return c!=null&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);}catch(Exception e){return false;}}
+    private void monitorDefaultNetwork(){if(connectivityManager==null||networkCallback!=null)return;networkCallback=new ConnectivityManager.NetworkCallback(){@Override public void onAvailable(Network n){runOnUiThread(()->updateNetworkState(true));}@Override public void onLost(Network n){runOnUiThread(()->updateNetworkState(hasInternetConnection()));}@Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){runOnUiThread(()->updateNetworkState(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)));}};try{connectivityManager.registerDefaultNetworkCallback(networkCallback);}catch(Exception ignored){}}
+    private void updateNetworkState(boolean c){online=c;if(web!=null)web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online&&offlinePageShowing&&web!=null){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}}
+    private void retryCurrentPage(){online=hasInternetConnection();if(web==null)return;web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}else if(!lastPageUrl.isEmpty())web.loadUrl(lastPageUrl);}
+    private void saveSessionJson(String raw){try{JSONObject src=new JSONObject(raw==null?"{}":raw),safe=new JSONObject();for(String k:new String[]{"appb_token","appb_email","lavndr_token","lavndr_email"}){String v=src.optString(k,"");if(v.length()>4096)v="";safe.put(k,v);}if(safe.optString("appb_token").isEmpty()&&safe.optString("lavndr_token").isEmpty())getSharedPreferences("web_session",MODE_PRIVATE).edit().remove("builder_session").apply();else getSharedPreferences("web_session",MODE_PRIVATE).edit().putString("builder_session",safe.toString()).apply();}catch(Exception ignored){}}
+    private void saveSessionFromPage(){if(web==null||!isTrustedOrigin())return;web.evaluateJavascript("(function(){try{var s=sessionStorage,o={};['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){o[k]=s.getItem(k)||''});return JSON.stringify(o)}catch(e){return '{}'}})()",v->{try{Object d=new org.json.JSONTokener(v==null?"null":v).nextValue();if(d instanceof String)saveSessionJson((String)d);}catch(Exception ignored){}});}
+    private boolean restoreBuilderSession(String url){if(web==null||!isTrustedUrl(url)||sessionRestoreAttempted.contains(url))return false;sessionRestoreAttempted.add(url);String saved=getSharedPreferences("web_session",MODE_PRIVATE).getString("builder_session","{}");try{JSONObject d=new JSONObject(saved);if(d.optString("appb_token").isEmpty()&&d.optString("lavndr_token").isEmpty())return false;String js="(function(){try{var s=sessionStorage;if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){var d="+JSONObject.quote(saved)+";['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){if(d[k])s.setItem(k,d[k])});location.reload()}}catch(e){}})();";web.evaluateJavascript(js,null);return true;}catch(Exception ignored){return false;}}
+    private void installSessionPersistenceHook(){if(web==null||!isTrustedOrigin())return;String js="(function(){try{if(window.__lvnSessionHook)return;window.__lvnSessionHook=1;var s=sessionStorage,keys=['appb_token','appb_email','lavndr_token','lavndr_email'];var save=function(){var o={};keys.forEach(function(k){o[k]=s.getItem(k)||''});if(window.LavndrApp&&LavndrApp.saveSession)LavndrApp.saveSession(JSON.stringify(o))};var set=s.setItem.bind(s),rem=s.removeItem.bind(s),clr=s.clear?s.clear.bind(s):null;s.setItem=function(k,v){set(k,v);if(keys.indexOf(k)>=0)save()};s.removeItem=function(k){rem(k);if(keys.indexOf(k)>=0){if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){if(window.LavndrApp)LavndrApp.clearSavedSession()}else save()}};if(clr)s.clear=function(){clr();if(window.LavndrApp)LavndrApp.clearSavedSession()}}catch(e){}})();";web.evaluateJavascript(js,null);}
 
     private void retryPushRegistration() {
         if (!App.initFirebase(this)) { tokenError = App.initError; lastRegister = "firebase_unavailable"; return; }
@@ -477,8 +512,10 @@ public class MainActivity extends Activity {
         if (web != null) web.saveState(outState);
     }
 
+    @Override protected void onPause(){saveSessionFromPage();super.onPause();}
     @Override protected void onDestroy() {
         pushHandler.removeCallbacksAndMessages(null);
+        if(connectivityManager!=null&&networkCallback!=null){try{connectivityManager.unregisterNetworkCallback(networkCallback);}catch(Exception ignored){}networkCallback=null;}
         if (fileChooserCallback != null) { fileChooserCallback.onReceiveValue(null); fileChooserCallback = null; }
         if (web != null) { web.stopLoading(); web.removeAllViews(); web.destroy(); web = null; }
         if (activeInstance == this) activeInstance = null;
