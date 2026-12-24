@@ -2,6 +2,7 @@ package com.lavndr.app;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.IntentSender;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -23,11 +24,18 @@ import androidx.credentials.exceptions.GetCredentialCancellationException;
 
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.Scope;
+import com.google.android.gms.common.api.ApiException;
 
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private WebView web;
+    private static final int REQUEST_GOOGLE_AUTH = 1207;
+    private boolean googleAuthorizationPending = false;
     private CredentialManager credentialManager;
     private static final String HOST = "lvndrs120.github.io";
     private static final String SCHEME = "com.lavndr.app";
@@ -86,6 +94,9 @@ public class MainActivity extends Activity {
             }
             @JavascriptInterface public void signIn() {
                 runOnUiThread(() -> beginGoogleSignIn());
+            }
+            @JavascriptInterface public void authorize(String scopes) {
+                runOnUiThread(() -> beginGoogleAuthorization(scopes));
             }
             @JavascriptInterface public void open(String url) {
                 try {
@@ -226,6 +237,110 @@ public class MainActivity extends Activity {
             );
         } catch (Exception e) {
             showSignInError("تعذّر بدء تسجيل الدخول باستخدام Google.");
+        }
+    }
+
+    private void beginGoogleAuthorization(String requestedScopes) {
+        if (web == null || isFinishing()) return;
+        if (googleAuthorizationPending) {
+            sendGoogleAuthorizationResult(null, "authorization_in_progress");
+            return;
+        }
+
+        try {
+            java.util.Set<String> allowed = new java.util.HashSet<>(java.util.Arrays.asList(
+                "https://www.googleapis.com/auth/script.projects",
+                "https://www.googleapis.com/auth/script.deployments",
+                "https://www.googleapis.com/auth/spreadsheets",
+                "https://www.googleapis.com/auth/drive.file"
+            ));
+            java.util.List<Scope> scopes = new java.util.ArrayList<>();
+            if (requestedScopes != null) {
+                for (String value : requestedScopes.trim().split("\\s+")) {
+                    if (allowed.contains(value) && !value.isEmpty()) scopes.add(new Scope(value));
+                }
+            }
+            if (scopes.isEmpty()) {
+                sendGoogleAuthorizationResult(null, "no_valid_scopes");
+                return;
+            }
+
+            googleAuthorizationPending = true;
+            AuthorizationRequest request = AuthorizationRequest.builder()
+                .setRequestedScopes(scopes)
+                .build();
+            Identity.getAuthorizationClient(this).authorize(request)
+                .addOnSuccessListener(result -> {
+                    if (result == null) {
+                        googleAuthorizationPending = false;
+                        sendGoogleAuthorizationResult(null, "empty_authorization_result");
+                    } else if (result.hasResolution() && result.getPendingIntent() != null) {
+                        try {
+                            startIntentSenderForResult(
+                                result.getPendingIntent().getIntentSender(),
+                                REQUEST_GOOGLE_AUTH, null, 0, 0, 0
+                            );
+                        } catch (IntentSender.SendIntentException e) {
+                            googleAuthorizationPending = false;
+                            sendGoogleAuthorizationResult(null, "could_not_open_google_consent");
+                        }
+                    } else {
+                        googleAuthorizationPending = false;
+                        String token = result.getAccessToken();
+                        if (token == null || token.isEmpty()) {
+                            sendGoogleAuthorizationResult(null, "google_returned_no_access_token");
+                        } else {
+                            sendGoogleAuthorizationResult(token, null);
+                        }
+                    }
+                })
+                .addOnFailureListener(error -> {
+                    googleAuthorizationPending = false;
+                    String message = error == null ? "google_authorization_failed" : error.getMessage();
+                    sendGoogleAuthorizationResult(null, message == null ? "google_authorization_failed" : message);
+                });
+        } catch (Exception error) {
+            googleAuthorizationPending = false;
+            sendGoogleAuthorizationResult(null, "could_not_start_google_authorization");
+        }
+    }
+
+    private void sendGoogleAuthorizationResult(String accessToken, String error) {
+        if (web == null) return;
+        try {
+            JSONObject payload = new JSONObject();
+            if (accessToken != null && !accessToken.isEmpty()) {
+                payload.put("accessToken", accessToken);
+                payload.put("expiresIn", 3600);
+            } else {
+                payload.put("error", error == null ? "authorization_failed" : error);
+            }
+            String js = "if(window.__lvnAuth)window.__lvnAuth(" + JSONObject.quote(payload.toString()) + ");";
+            web.evaluateJavascript(js, null);
+        } catch (Exception ignored) {}
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_GOOGLE_AUTH) return;
+        googleAuthorizationPending = false;
+        if (resultCode != RESULT_OK || data == null) {
+            sendGoogleAuthorizationResult(null, "authorization_cancelled");
+            return;
+        }
+        try {
+            AuthorizationResult result = Identity.getAuthorizationClient(this)
+                .getAuthorizationResultFromIntent(data);
+            String token = result == null ? null : result.getAccessToken();
+            if (token == null || token.isEmpty()) {
+                sendGoogleAuthorizationResult(null, "google_returned_no_access_token");
+            } else {
+                sendGoogleAuthorizationResult(token, null);
+            }
+        } catch (ApiException error) {
+            sendGoogleAuthorizationResult(null, "google_authorization_error_" + error.getStatusCode());
+        } catch (Exception error) {
+            sendGoogleAuthorizationResult(null, "google_authorization_result_error");
         }
     }
 
