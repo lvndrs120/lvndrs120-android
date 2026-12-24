@@ -3,14 +3,6 @@ name: Build LAVNDR120 Android APK and AAB
 on:
   workflow_dispatch:
     inputs:
-      version_name:
-        description: "App version name (for example 2.6)"
-        required: true
-        default: "2.5"
-      version_code:
-        description: "Android version code; for public publishing it must exceed the current public version"
-        required: true
-        default: "13"
       publish_public:
         description: "Publish this APK to the public website download path"
         type: boolean
@@ -32,17 +24,34 @@ jobs:
       APK_KEYSTORE_B64: ${{ secrets.APK_KEYSTORE_B64 }}
       APK_KEYSTORE_PASS: ${{ secrets.APK_KEYSTORE_PASS }}
       APK_KEY_PASS: ${{ secrets.APK_KEY_PASS }}
-      APP_VERSION_NAME: ${{ inputs.version_name }}
-      APP_VERSION_CODE: ${{ inputs.version_code }}
       PUBLISH_PUBLIC: ${{ inputs.publish_public }}
       SITE_REPO_TOKEN: ${{ secrets.SITE_REPO_TOKEN }}
 
     steps:
+      - name: Generate automatic app version
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          url = "https://lvndrs120.github.io/app-version.json"
+          with urllib.request.urlopen(url, timeout=20) as response:
+              current = json.load(response)
+          public_code = int(current.get("versionCode", 13))
+          run_number = int(os.environ["GITHUB_RUN_NUMBER"])
+          # Each Actions run gets a new code; never go below the currently public version.
+          version_code = max(public_code + 1, 13 + run_number)
+          version_name = str(current.get("versionName") or "2.5")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"APP_VERSION_NAME={version_name}\\n")
+              env.write(f"APP_VERSION_CODE={version_code}\\n")
+          print(f"Automatic app version: {version_name} (code {version_code})")
+          PY
+
       - name: Validate build inputs and publish prerequisites
         shell: bash
         run: |
-          [[ "$APP_VERSION_CODE" =~ ^[0-9]{1,6}$ ]] || { echo "Invalid version code"; exit 1; }
-          [[ "$APP_VERSION_NAME" =~ ^[0-9A-Za-z._-]{1,20}$ ]] || { echo "Invalid version name"; exit 1; }
+          [[ "$APP_VERSION_CODE" =~ ^[0-9]{1,6}$ ]] || { echo "Generated version code is invalid"; exit 1; }
+          [[ "$APP_VERSION_NAME" =~ ^[0-9A-Za-z._-]{1,20}$ ]] || { echo "Generated version name is invalid"; exit 1; }
           [[ "$FIREBASE_API_KEY" =~ ^AIza[0-9A-Za-z_-]{30,60}$ ]] || { echo "FIREBASE_API_KEY secret is missing or invalid"; exit 1; }
           if [[ -n "$APK_KEYSTORE_B64" ]]; then
             [[ -n "$APK_KEYSTORE_PASS" ]] || { echo "APK_KEYSTORE_PASS is required when a release keystore is configured."; exit 1; }
@@ -132,7 +141,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: LAVNDR120-${{ inputs.version_name }}-${{ inputs.version_code }}
+          name: LAVNDR120-build-${{ github.run_number }}
           path: dist/*
           if-no-files-found: error
           retention-days: 30
