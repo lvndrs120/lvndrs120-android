@@ -376,7 +376,7 @@ public class MainActivity extends Activity {
         if (web == null) return;
         String js = "(function(){try{if(window.__lavndrAuthDiagInstalled)return;window.__lavndrAuthDiagInstalled=true;"
             + "var original=window.fetch.bind(window);window.fetch=function(input,init){"
-            + "var body=init&&typeof init.body==='string'?init.body:'';var isLogin=body.indexOf('\\\"action\\\":\\\"login\\\"')>=0||body.indexOf('\\\"action\\\": \\\"login\\\"')>=0;"
+            + "var body=init&&typeof init.body==='string'?init.body:'';var isLogin=false;try{isLogin=JSON.parse(body).action==='login';}catch(ignore){}"
             + "var p=original(input,init);if(!isLogin)return p;"
             + "return p.then(function(response){try{var copy=response.clone();copy.text().then(function(raw){"
             + "var info={http:response.status,contentType:response.headers.get('content-type')||''};"
