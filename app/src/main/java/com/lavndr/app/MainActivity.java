@@ -421,11 +421,8 @@ public class MainActivity extends Activity {
             "XMLHttpRequest.prototype.send=function(body){var x=this,login=isLoginBody(body);if(login){x.addEventListener('error',function(e){report('fetch_failed',e,null,x.__lvnDiagUrl);});" +
             "x.addEventListener('load',function(){if(x.status===0)report('fetch_failed',new Error('XHR status 0'),null,x.__lvnDiagUrl);});}" +
             "return xs.apply(this,arguments);};window.__lvnLoginDiagXhr=true;}" +
-            "if(!window.__lvnLoginDiagUi){var loginMsg=document.getElementById('loginMsg');if(loginMsg){var uiReported=false;" +
-            "var checkLoginUi=function(){var msg=String(loginMsg.textContent||'');if(!uiReported&&/فشل الاتصال|connection failed/i.test(msg)){" +
-            "uiReported=true;report('fetch_failed',new Error('Login UI displayed connection failure'),null,location.href);}};" +
-            "new MutationObserver(checkLoginUi).observe(loginMsg,{childList:true,subtree:true,characterData:true});" +
-            "checkLoginUi();window.__lvnLoginDiagUi=true;}}" +
+            // Do not report UI text as a network failure: it would consume the one-shot
+            // diagnostic flag before the actual Worker fetch/XHR failure is captured. +
             "}catch(e){try{console.warn('LAVNDR login diagnostic hook',e);}catch(_){}}})();";
         web.evaluateJavascript(js, null);
     }
