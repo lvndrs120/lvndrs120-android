@@ -8,6 +8,17 @@ import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.view.View;
+import android.view.Gravity;
+import android.graphics.Typeface;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.TextView;
+import android.widget.ProgressBar;
+import android.webkit.CookieManager;
+import android.content.res.ColorStateList;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import java.util.HashSet;
 import java.util.Set;
 import android.os.Bundle;
@@ -51,6 +62,10 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private WebView web;
+    private FrameLayout rootLayout;
+    private FrameLayout splashOverlay;
+    private ProgressBar pageProgress;
+    private final Runnable splashTimeout = () -> hideSplash();
     private ValueCallback<Uri[]> fileChooserCallback;
     private static final int REQUEST_FILE_CHOOSER = 1208;
     private final Handler pushHandler = new Handler(Looper.getMainLooper());
@@ -113,11 +128,19 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
         online = hasInternetConnection();
-        setContentView(web);
-        web.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(0, insets.getSystemWindowInsetTop(), 0, insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        rootLayout = new FrameLayout(this); rootLayout.setBackgroundColor(Color.parseColor("#04040A")); setContentView(rootLayout);
+        rootLayout.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (view, insets) -> { androidx.core.graphics.Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime()); view.setPadding(bars.left,bars.top,bars.right,bars.bottom); return insets; });
+        ViewCompat.requestApplyInsets(rootLayout);
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        pageProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); pageProgress.setMax(100); pageProgress.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#C9A84C"))); pageProgress.setProgressBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#332C2414")));
+        rootLayout.addView(pageProgress, new FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP)); pageProgress.setVisibility(View.GONE);
+        splashOverlay = new FrameLayout(this); splashOverlay.setBackgroundColor(Color.parseColor("#04040A"));
+        ImageView logo = new ImageView(this); logo.setImageResource(R.mipmap.ic_launcher); logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        FrameLayout.LayoutParams logoParams = new FrameLayout.LayoutParams(dp(92), dp(92), Gravity.CENTER); logoParams.bottomMargin=dp(76); splashOverlay.addView(logo,logoParams);
+        TextView brand = new TextView(this); brand.setText("LAVNDR120"); brand.setTextColor(Color.parseColor("#C9A84C")); brand.setTextSize(22); brand.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL)); brand.setLetterSpacing(0.22f); brand.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams brandParams = new FrameLayout.LayoutParams(-1,dp(42),Gravity.CENTER); brandParams.topMargin=dp(110); splashOverlay.addView(brand,brandParams);
+        rootLayout.addView(splashOverlay,new FrameLayout.LayoutParams(-1,-1)); pushHandler.postDelayed(splashTimeout,8000);
 
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -126,6 +149,8 @@ public class MainActivity extends Activity {
         catch (Exception ignored) {}
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setTextZoom(100); settings.setMediaPlaybackRequiresUserGesture(false); settings.setSupportMultipleWindows(false); settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(web,true); web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         settings.setCacheMode(online ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
         web.setBackgroundColor(Color.parseColor("#0a0a10"));
 
@@ -183,6 +208,7 @@ public class MainActivity extends Activity {
         }, "LavndrMkt");
 
         web.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public void onProgressChanged(WebView view,int progress){if(pageProgress!=null){pageProgress.setProgress(progress);pageProgress.setVisibility(progress>=100?View.GONE:View.VISIBLE);}if(progress>=100)hideSplash();}
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
                 if (fileChooserCallback != null) { fileChooserCallback.onReceiveValue(null); fileChooserCallback = null; }
                 fileChooserCallback = callback;
@@ -221,7 +247,7 @@ public class MainActivity extends Activity {
 
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { super.onPageStarted(view, url, favicon); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { lastPageUrl=url; offlinePageShowing=false; } }
-            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} } }
+            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); hideSplash(); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} } }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
@@ -253,6 +279,8 @@ public class MainActivity extends Activity {
         monitorDefaultNetwork();
     }
 
+    private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
+    private void hideSplash(){if(splashOverlay!=null&&splashOverlay.getVisibility()==View.VISIBLE){splashOverlay.animate().alpha(0f).setDuration(350).withEndAction(()->{if(splashOverlay!=null)splashOverlay.setVisibility(View.GONE);}).start();pushHandler.removeCallbacks(splashTimeout);}}
     private boolean isTrustedUrl(String v){try{Uri u=Uri.parse(v);return "https".equals(u.getScheme())&&HOST.equals(u.getHost());}catch(Exception e){return false;}}
     private boolean isTrustedOrigin(){return web!=null&&isTrustedUrl(web.getUrl());}
     private boolean hasInternetConnection(){try{Network n=connectivityManager==null?null:connectivityManager.getActiveNetwork();NetworkCapabilities c=n==null?null:connectivityManager.getNetworkCapabilities(n);return c!=null&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);}catch(Exception e){return false;}}
