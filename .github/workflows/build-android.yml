@@ -1,6 +1,9 @@
 name: Build LAVNDR120 Android APK and AAB
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       publish_public:
