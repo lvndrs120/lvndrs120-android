@@ -296,7 +296,7 @@ public class MainActivity extends Activity {
     private boolean isTrustedOrigin(){return web!=null&&isTrustedUrl(web.getUrl());}
     private boolean hasInternetConnection(){try{Network n=connectivityManager==null?null:connectivityManager.getActiveNetwork();NetworkCapabilities c=n==null?null:connectivityManager.getNetworkCapabilities(n);return c!=null&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);}catch(Exception e){return false;}}
     private void monitorDefaultNetwork(){if(connectivityManager==null||networkCallback!=null)return;networkCallback=new ConnectivityManager.NetworkCallback(){@Override public void onAvailable(Network n){runOnUiThread(()->updateNetworkState(true));}@Override public void onLost(Network n){runOnUiThread(()->updateNetworkState(hasInternetConnection()));}@Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){runOnUiThread(()->updateNetworkState(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)));}};try{connectivityManager.registerDefaultNetworkCallback(networkCallback);}catch(Exception ignored){}}
-    private void updateNetworkState(boolean c){online=c;if(web!=null)web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online&&offlinePageShowing&&web!=null){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}}
+    private void updateNetworkState(boolean c){online=c;if(web!=null)web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online)flushPendingLoginDiagnostics();if(online&&offlinePageShowing&&web!=null){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}}
     private void retryCurrentPage(){online=hasInternetConnection();if(web==null)return;showSplashForRetry();web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}else if(!lastPageUrl.isEmpty())web.loadUrl(lastPageUrl);}
     private void saveSessionJson(String raw){try{JSONObject src=new JSONObject(raw==null?"{}":raw),safe=new JSONObject();for(String k:new String[]{"appb_token","appb_email","lavndr_token","lavndr_email"}){String v=src.optString(k,"");if(v.length()>4096)v="";safe.put(k,v);}if(safe.optString("appb_token").isEmpty()&&safe.optString("lavndr_token").isEmpty())getSharedPreferences("web_session",MODE_PRIVATE).edit().remove("builder_session").apply();else getSharedPreferences("web_session",MODE_PRIVATE).edit().putString("builder_session",safe.toString()).apply();}catch(Exception ignored){}}
     private void saveSessionFromPage(){if(web==null||!isTrustedOrigin())return;web.evaluateJavascript("(function(){try{var s=sessionStorage,o={};['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){o[k]=s.getItem(k)||''});return JSON.stringify(o)}catch(e){return '{}'}})()",v->{try{Object d=new org.json.JSONTokener(v==null?"null":v).nextValue();if(d instanceof String)saveSessionJson((String)d);}catch(Exception ignored){}});}
@@ -372,7 +372,7 @@ public class MainActivity extends Activity {
         return out.toString();
     }
     public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(); }); }
-    @Override protected void onResume() { super.onResume(); registerPushFromPage(); }
+    @Override protected void onResume() { super.onResume(); registerPushFromPage(); flushPendingLoginDiagnostics(); }
 
     private void installLoginDiagnosticHook() {
         if (web == null || !isTrustedOrigin()) return;
@@ -440,9 +440,9 @@ public class MainActivity extends Activity {
 
     private String safeDiagnosticText(String value, int max) {
         String safe = value == null ? "" : value;
-        safe = safe.replaceAll("(?i)bearer\\\\s+[^\\\\s,;]+", "[redacted]");
-        safe = safe.replaceAll("[A-Za-z0-9_-]{20,}\\\\.[A-Za-z0-9_-]{20,}\\\\.[A-Za-z0-9_-]{10,}", "[redacted]");
-        safe = safe.replaceAll("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\\\.[A-Z]{2,}", "[email]");
+        safe = safe.replaceAll("(?i)bearer\\s+[^\\s,;]+", "[redacted]");
+        safe = safe.replaceAll("[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{10,}", "[redacted]");
+        safe = safe.replaceAll("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", "[email]");
         return safe.length() > max ? safe.substring(0, max) : safe;
     }
 
