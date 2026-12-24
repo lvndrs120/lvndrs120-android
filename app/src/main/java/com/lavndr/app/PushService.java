@@ -4,6 +4,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import androidx.core.app.NotificationCompat;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
@@ -37,6 +38,8 @@ public class PushService extends FirebaseMessagingService {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(data.getOrDefault("category", NotificationCompat.CATEGORY_MESSAGE))
             .setAutoCancel(true)
+            .setSound(Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.lavndr_alert))
+            .setVibrate(new long[]{0, 220, 120, 220, 120, 420})
             .setContentIntent(pi);
         try {
             ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE))
