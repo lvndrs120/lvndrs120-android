@@ -1,6 +1,6 @@
 plugins { id 'com.android.application' }
 
-def appVersionCode = (project.findProperty('appVersionCode') ?: '7').toString().toInteger()
+def appVersionCode = (project.findProperty('appVersionCode') ?: '13').toString().toInteger()
 def appVersionName = (project.findProperty('appVersionName') ?: '2.5').toString()
 def firebaseApiKey = System.getenv('FIREBASE_API_KEY') ?: ''
 def releaseKeystore = System.getenv('APK_KEYSTORE_FILE')
