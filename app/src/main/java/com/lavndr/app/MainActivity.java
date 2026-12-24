@@ -432,7 +432,11 @@ public class MainActivity extends Activity {
         try {
             JSONObject source = new JSONObject(raw);
             String stage = source.optString("stage", "");
-            if (!"fetch_failed".equals(stage) && !"response_json_failed".equals(stage)) return;
+            if (!("fetch_failed".equals(stage) || "response_json_failed".equals(stage) ||
+                "google_signin_started".equals(stage) || "google_credential_received".equals(stage) ||
+                "google_credential_error".equals(stage) || "google_credential_start_error".equals(stage) ||
+                "google_handler_invoked".equals(stage) || "google_handler_missing".equals(stage) ||
+                "google_credential_invalid".equals(stage))) return;
             android.content.SharedPreferences prefs = getSharedPreferences("login_diagnostics", MODE_PRIVATE);
             String installId = prefs.getString("install_id", "");
             if (installId.isEmpty()) {
@@ -568,6 +572,7 @@ public class MainActivity extends Activity {
 
     private void beginGoogleSignIn() {
         if (web == null || isFinishing()) return;
+        recordLoginDiagnosticStage("google_signin_started", "", "Native Google sign-in flow started", "");
         // This bridge serves the site's ordinary Google login (dashboard, business portal and builders).
         // Market accounts use their separate market-login.html browser handoff and market-specific nonce.
         try {
@@ -591,18 +596,25 @@ public class MainActivity extends Activity {
                                     GoogleIdTokenCredential.createFrom(((androidx.credentials.CustomCredential) credential).getData());
                                 String token = googleCredential.getIdToken();
                                 if (token == null || token.isEmpty()) throw new IllegalStateException("Empty Google ID token");
+                                recordLoginDiagnosticStage("google_credential_received", "", "Google returned an ID token", "");
                                 String js = "(function(){if(typeof window.handleCredentialResponse!=='function')return false;"
                                     + "window.__lvnLoginDiagPending=true;window.__lvnLoginDiagSent=false;"
                                     + "window.handleCredentialResponse({credential:" + JSONObject.quote(token) + "});return true;})()";
                                 if (web != null) {
+                                    recordLoginDiagnosticStage("google_handler_invoked", "", "Calling page credential handler", "");
                                     web.evaluateJavascript(js, result -> {
-                                        if ("false".equals(result)) showSignInError("تعذّر إكمال تسجيل الدخول في هذه الصفحة. أعد تحميلها وحاول مجدداً.");
+                                        if ("false".equals(result)) {
+                                            recordLoginDiagnosticStage("google_handler_missing", "HandlerMissing", "Page has no handleCredentialResponse function", "");
+                                            showSignInError("تعذّر إكمال تسجيل الدخول في هذه الصفحة. أعد تحميلها وحاول مجدداً.");
+                                        }
                                     });
                                 }
                             } else {
+                                recordLoginDiagnosticStage("google_credential_invalid", "InvalidCredential", "Google returned an unsupported credential type", "");
                                 showSignInError("لم تُرجع Google بيانات تسجيل دخول صالحة. حاول مرة أخرى.");
                             }
                         } catch (Exception e) {
+                            recordLoginDiagnosticStage("google_credential_error", e.getClass().getSimpleName(), e.getMessage(), "");
                             showSignInError("تعذّر قراءة نتيجة تسجيل الدخول من Google.");
                         }
                     }
@@ -610,6 +622,7 @@ public class MainActivity extends Activity {
                         if (e instanceof GetCredentialCancellationException) return;
                         String type = e == null ? "unknown" : e.getType();
                         String message = e == null ? "Unknown credential error" : e.getMessage();
+                        recordLoginDiagnosticStage("google_credential_error", "GoogleCredentialError:" + type, message, "");
                         try {
                             JSONObject diagnostic = new JSONObject();
                             diagnostic.put("stage", "fetch_failed");
@@ -624,16 +637,23 @@ public class MainActivity extends Activity {
                 }
             );
         } catch (Exception e) {
-            try {
-                JSONObject diagnostic = new JSONObject();
-                diagnostic.put("stage", "fetch_failed");
-                diagnostic.put("errorName", "GoogleCredentialStartError");
-                diagnostic.put("errorMessage", e.getMessage() == null ? "Could not start Google credential flow" : e.getMessage());
-                diagnostic.put("requestUrl", "");
-                diagnostic.put("pageUrl", web == null ? "" : web.getUrl());
-                queueLoginDiagnostic(diagnostic.toString());
-            } catch (Exception ignored) {}
+            recordLoginDiagnosticStage("google_credential_start_error", e.getClass().getSimpleName(),
+                e.getMessage() == null ? "Could not start Google credential flow" : e.getMessage(), "");
             showSignInError("تعذّر بدء تسجيل الدخول باستخدام Google.");
+        }
+    }
+
+    private void recordLoginDiagnosticStage(String stage, String errorName, String errorMessage, String requestUrl) {
+        try {
+            JSONObject diagnostic = new JSONObject();
+            diagnostic.put("stage", stage);
+            diagnostic.put("errorName", errorName == null ? "" : errorName);
+            diagnostic.put("errorMessage", errorMessage == null ? "" : errorMessage);
+            diagnostic.put("requestUrl", requestUrl == null ? "" : requestUrl);
+            diagnostic.put("pageUrl", web == null ? "" : web.getUrl());
+            queueLoginDiagnostic(diagnostic.toString());
+        } catch (Exception e) {
+            Log.w("LAVNDR_LOGIN_DIAG", "Could not create Google sign-in stage record", e);
         }
     }
 
