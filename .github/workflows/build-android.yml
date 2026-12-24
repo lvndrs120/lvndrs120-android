@@ -86,6 +86,12 @@ jobs:
             echo "No release keystore configured; building a debug-signed APK. This artifact is for testing only and no Play AAB will be produced."
           fi
 
+      - name: Print release certificate fingerprints
+        if: env.APK_KEYSTORE_B64 != ''
+        shell: bash
+        run: |
+          keytool -list -v -keystore "$APK_KEYSTORE_FILE" -storepass "$APK_KEYSTORE_PASS" -alias "$APK_KEY_ALIAS" | grep -E 'SHA1:|SHA256:'
+
       - name: Build APK and Google Play AAB
         shell: bash
         run: |
