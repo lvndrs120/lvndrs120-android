@@ -38,10 +38,12 @@ import java.io.OutputStream;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import androidx.core.content.ContextCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.credentials.Credential;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
@@ -83,7 +85,7 @@ public class MainActivity extends Activity {
     private ConnectivityManager.NetworkCallback networkCallback;
     private android.window.OnBackInvokedCallback predictiveBackCallback;
     private final Set<String> sessionRestoreAttempted = new HashSet<>();
-    private final Runnable sessionSavePoll = new Runnable() { @Override public void run() { saveSessionFromPage(); pushHandler.postDelayed(this, 15000); } };
+    private final Runnable sessionSavePoll = new Runnable() { @Override public void run() { saveSessionFromPage(); pushHandler.postDelayed(this, 8000); } };
     private static MainActivity activeInstance;
     private static final String PUSH_URL = "https://weathered-rice-9b91.omsomer1.workers.dev?action=register_device";
     private static final int REQUEST_GOOGLE_AUTH = 1207;
@@ -138,27 +140,28 @@ public class MainActivity extends Activity {
         pageProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); pageProgress.setMax(100); pageProgress.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#C9A84C"))); pageProgress.setProgressBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#332C2414")));
         rootLayout.addView(pageProgress, new FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP)); pageProgress.setVisibility(View.GONE);
         splashOverlay = new FrameLayout(this); splashOverlay.setBackgroundColor(Color.parseColor("#04040A"));
-        ImageView logo = new ImageView(this); logo.setImageResource(R.mipmap.ic_launcher); logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout.LayoutParams logoParams = new FrameLayout.LayoutParams(dp(92), dp(92), Gravity.CENTER); logoParams.bottomMargin=dp(76); splashOverlay.addView(logo,logoParams);
-        TextView brand = new TextView(this); brand.setText("LAVNDR120"); brand.setTextColor(Color.parseColor("#C9A84C")); brand.setTextSize(22); brand.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL)); brand.setLetterSpacing(0.22f); brand.setGravity(Gravity.CENTER);
+        ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.b_splash_logo); logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        FrameLayout.LayoutParams logoParams = new FrameLayout.LayoutParams(dp(170), dp(170), Gravity.CENTER); logoParams.bottomMargin=dp(20); splashOverlay.addView(logo,logoParams);
+        TextView brand = new TextView(this); brand.setText("LAVNDR120"); brand.setTextColor(Color.parseColor("#C9A84C")); brand.setTextSize(22); brand.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL)); brand.setLetterSpacing(0.25f); brand.setGravity(Gravity.CENTER);
         FrameLayout.LayoutParams brandParams = new FrameLayout.LayoutParams(-1,dp(42),Gravity.CENTER); brandParams.topMargin=dp(110); splashOverlay.addView(brand,brandParams);
         rootLayout.addView(splashOverlay,new FrameLayout.LayoutParams(-1,-1)); pushHandler.postDelayed(splashTimeout,8000);
 
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        try { settings.setUserAgentString(settings.getUserAgentString() + " LavndrApp/LAVNDR120/" + BuildConfig.VERSION_CODE + " MktApp/2/" + BuildConfig.VERSION_CODE); }
+        try { settings.setUserAgentString(settings.getUserAgentString() + " LavndrApp/" + BuildConfig.VERSION_NAME + "/" + BuildConfig.VERSION_CODE + " LavndrApp/LAVNDR120/" + BuildConfig.VERSION_CODE + " MktApp/2/" + BuildConfig.VERSION_CODE); }
         catch (Exception ignored) {}
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setTextZoom(100); settings.setMediaPlaybackRequiresUserGesture(false); settings.setSupportMultipleWindows(false); settings.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(web,true); web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         settings.setCacheMode(online ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
-        web.setBackgroundColor(Color.parseColor("#0a0a10"));
+        web.setBackgroundColor(Color.parseColor("#04040A"));
 
         web.addJavascriptInterface(new Object() {
-            @JavascriptInterface public String pushRetry() { runOnUiThread(() -> retryPushRegistration()); return "started"; }
+            @JavascriptInterface public String pushRetry() { runOnUiThread(() -> { retryPushRegistration(); saveSessionFromPage(); }); return "started"; }
             @JavascriptInterface public String pushStatus() { return pushStatusJson(); }
+            @JavascriptInterface public boolean isApp() { return true; }
             @JavascriptInterface public void retry() { runOnUiThread(() -> retryCurrentPage()); }
             @JavascriptInterface public String getSavedSession() { return isTrustedOrigin() ? getSharedPreferences("web_session", MODE_PRIVATE).getString("builder_session", "{}") : "{}"; }
             @JavascriptInterface public void saveSession(String value) { if (isTrustedOrigin()) saveSessionJson(value); }
@@ -264,7 +267,7 @@ public class MainActivity extends Activity {
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
                     lastPageUrl=request.getUrl().toString(); offlinePageShowing=true; view.getSettings().setCacheMode(WebSettings.LOAD_CACHE_ELSE_NETWORK);
-                    String html="<html dir='rtl'><meta name='viewport' content='width=device-width,initial-scale=1'><body style='margin:0;background:#04040A;color:#fff;font-family:sans-serif;text-align:center;padding:25vh 24px'><h2 style='color:#C9A84C'>LAVNDR120</h2><p>لا يوجد اتصال بالإنترنت</p><button onclick='if(window.LavndrApp)LavndrApp.retry()' style='background:#C9A84C;color:#17120a;border:0;border-radius:12px;padding:13px 28px;font-size:16px'>إعادة المحاولة</button></body></html>";
+                    String html="<html dir='rtl'><head><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;background:#04040A;color:#eee;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center'><div style='padding:24px'><div style='font-size:34px;letter-spacing:6px;color:#C9A84C;font-weight:700'>LAVNDR120</div><p style='font-size:17px;margin:22px 0 4px'>لا يوجد اتصال بالإنترنت</p><p style='font-size:13px;color:#888;margin:0'>افتح التطبيق مرة واحدة وأنت متصل ليحفظ نفسه، وبعدها يعمل بلا إنترنت</p><button onclick='if(window.LavndrApp)LavndrApp.retry()' style='margin-top:26px;padding:13px 34px;border-radius:40px;border:1px solid #C9A84C;background:#C9A84C;color:#1a1230;font-size:16px;font-weight:700'>إعادة المحاولة</button></div></body></html>";
                     view.loadDataWithBaseURL("https://lvndrs120.github.io/__offline__/",html,"text/html; charset=utf-8","UTF-8",null);
                 }
             }
@@ -277,28 +280,29 @@ public class MainActivity extends Activity {
             web.restoreState(state);
         }
         pushHandler.postDelayed(pushPoll, 2500);
-        pushHandler.postDelayed(sessionSavePoll, 5000);
+        pushHandler.postDelayed(sessionSavePoll, 8000);
         monitorDefaultNetwork();
     }
 
     private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
+    private void showSplashForRetry(){if(splashOverlay==null)return;pushHandler.removeCallbacks(splashTimeout);splashOverlay.animate().cancel();splashOverlay.setAlpha(1f);splashOverlay.setVisibility(View.VISIBLE);pushHandler.postDelayed(splashTimeout,8000);}
     private void hideSplash(){if(splashOverlay!=null&&splashOverlay.getVisibility()==View.VISIBLE){splashOverlay.animate().alpha(0f).setDuration(350).withEndAction(()->{if(splashOverlay!=null)splashOverlay.setVisibility(View.GONE);}).start();pushHandler.removeCallbacks(splashTimeout);}}
     private boolean isTrustedUrl(String v){try{Uri u=Uri.parse(v);return "https".equals(u.getScheme())&&HOST.equals(u.getHost());}catch(Exception e){return false;}}
     private boolean isTrustedOrigin(){return web!=null&&isTrustedUrl(web.getUrl());}
     private boolean hasInternetConnection(){try{Network n=connectivityManager==null?null:connectivityManager.getActiveNetwork();NetworkCapabilities c=n==null?null:connectivityManager.getNetworkCapabilities(n);return c!=null&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);}catch(Exception e){return false;}}
     private void monitorDefaultNetwork(){if(connectivityManager==null||networkCallback!=null)return;networkCallback=new ConnectivityManager.NetworkCallback(){@Override public void onAvailable(Network n){runOnUiThread(()->updateNetworkState(true));}@Override public void onLost(Network n){runOnUiThread(()->updateNetworkState(hasInternetConnection()));}@Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){runOnUiThread(()->updateNetworkState(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)));}};try{connectivityManager.registerDefaultNetworkCallback(networkCallback);}catch(Exception ignored){}}
     private void updateNetworkState(boolean c){online=c;if(web!=null)web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online&&offlinePageShowing&&web!=null){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}}
-    private void retryCurrentPage(){online=hasInternetConnection();if(web==null)return;web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}else if(!lastPageUrl.isEmpty())web.loadUrl(lastPageUrl);}
+    private void retryCurrentPage(){online=hasInternetConnection();if(web==null)return;showSplashForRetry();web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}else if(!lastPageUrl.isEmpty())web.loadUrl(lastPageUrl);}
     private void saveSessionJson(String raw){try{JSONObject src=new JSONObject(raw==null?"{}":raw),safe=new JSONObject();for(String k:new String[]{"appb_token","appb_email","lavndr_token","lavndr_email"}){String v=src.optString(k,"");if(v.length()>4096)v="";safe.put(k,v);}if(safe.optString("appb_token").isEmpty()&&safe.optString("lavndr_token").isEmpty())getSharedPreferences("web_session",MODE_PRIVATE).edit().remove("builder_session").apply();else getSharedPreferences("web_session",MODE_PRIVATE).edit().putString("builder_session",safe.toString()).apply();}catch(Exception ignored){}}
     private void saveSessionFromPage(){if(web==null||!isTrustedOrigin())return;web.evaluateJavascript("(function(){try{var s=sessionStorage,o={};['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){o[k]=s.getItem(k)||''});return JSON.stringify(o)}catch(e){return '{}'}})()",v->{try{Object d=new org.json.JSONTokener(v==null?"null":v).nextValue();if(d instanceof String)saveSessionJson((String)d);}catch(Exception ignored){}});}
     private boolean restoreBuilderSession(String url){if(web==null||!isTrustedUrl(url)||sessionRestoreAttempted.contains(url))return false;sessionRestoreAttempted.add(url);String saved=getSharedPreferences("web_session",MODE_PRIVATE).getString("builder_session","{}");try{JSONObject d=new JSONObject(saved);if(d.optString("appb_token").isEmpty()&&d.optString("lavndr_token").isEmpty())return false;String js="(function(){try{var s=sessionStorage;if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){var d="+JSONObject.quote(saved)+";['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){if(d[k])s.setItem(k,d[k])});location.reload()}}catch(e){}})();";web.evaluateJavascript(js,null);return true;}catch(Exception ignored){return false;}}
     private void installSessionPersistenceHook(){if(web==null||!isTrustedOrigin())return;String js="(function(){try{if(window.__lvnSessionHook)return;window.__lvnSessionHook=1;var s=sessionStorage,keys=['appb_token','appb_email','lavndr_token','lavndr_email'];var save=function(){var o={};keys.forEach(function(k){o[k]=s.getItem(k)||''});if(window.LavndrApp&&LavndrApp.saveSession)LavndrApp.saveSession(JSON.stringify(o))};var set=s.setItem.bind(s),rem=s.removeItem.bind(s),clr=s.clear?s.clear.bind(s):null;s.setItem=function(k,v){set(k,v);if(keys.indexOf(k)>=0)save()};s.removeItem=function(k){rem(k);if(keys.indexOf(k)>=0){if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){if(window.LavndrApp)LavndrApp.clearSavedSession()}else save()}};if(clr)s.clear=function(){clr();if(window.LavndrApp)LavndrApp.clearSavedSession()}}catch(e){}})();";web.evaluateJavascript(js,null);}
 
     private void retryPushRegistration() {
-        if (!App.initFirebase(this)) { tokenError = App.initError; lastRegister = "firebase_unavailable"; return; }
+        if (!App.initFirebase(this)) { setTokenError(App.initError); setLastRegister("firebase_unavailable"); return; }
         com.google.firebase.messaging.FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
-            if (!task.isSuccessful() || task.getResult() == null) { tokenError = task.getException() == null ? "token_unavailable" : String.valueOf(task.getException().getMessage()); lastRegister = "token_error"; return; }
-            fcmToken = task.getResult(); tokenError = ""; getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("fcm", fcmToken).apply(); registerPushFromPage();
+            if (!task.isSuccessful() || task.getResult() == null) { setTokenError(task.getException() == null ? "token_unavailable" : String.valueOf(task.getException().getMessage())); setLastRegister("token_error"); return; }
+            fcmToken = task.getResult(); setTokenError(""); getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("fcm", fcmToken).apply(); registerPushFromPage();
         });
     }
     private void registerPushFromPage() {
@@ -318,26 +322,50 @@ public class MainActivity extends Activity {
     private void postPushRegistration(String sessionToken, String token, String key) {
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(PUSH_URL).openConnection(); connection.setRequestMethod("POST"); connection.setConnectTimeout(15000); connection.setReadTimeout(15000); connection.setDoOutput(true);
+            connection = (HttpURLConnection) new URL(PUSH_URL).openConnection(); connection.setRequestMethod("POST"); connection.setConnectTimeout(15000); connection.setReadTimeout(20000); connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", "text/plain;charset=utf-8"); connection.setRequestProperty("Authorization", "Bearer " + sessionToken);
             JSONObject body = new JSONObject(); body.put("action", "register_device"); body.put("token", sessionToken); body.put("fcmToken", token);
             try (OutputStream os = connection.getOutputStream()) { os.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
             int status = connection.getResponseCode(); java.io.InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream(); StringBuilder response = new StringBuilder();
             if (stream != null) try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) response.append(line); }
             JSONObject result = new JSONObject(response.toString());
-            if (status >= 200 && status < 300 && !result.has("error")) { getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("registered_pair", key).apply(); lastRegister = "success"; }
-            else lastRegister = "http_" + status + ":" + result.optString("error", "registration_failed");
-        } catch (Exception e) { lastRegister = "network_error:" + String.valueOf(e.getMessage()); }
+            if (status >= 200 && status < 300 && !result.has("error")) { getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("registered_pair", key).apply(); setLastRegister("success"); }
+            else setLastRegister("http_" + status + ":" + result.optString("error", "registration_failed"));
+        } catch (Exception e) { setLastRegister("network_error:" + String.valueOf(e.getMessage())); }
         finally { if (connection != null) connection.disconnect(); registeringPair = ""; }
     }
     private static String digest(String value) { try { byte[] b = MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)); StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format(java.util.Locale.ROOT, "%02x", x)); return s.toString(); } catch (Exception e) { return String.valueOf(value.hashCode()); } }
+    private void setTokenError(String value) { tokenError = value == null ? "" : value; getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("tok_err", tokenError).apply(); }
+    private void setLastRegister(String value) { lastRegister = value == null ? "" : value; getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("last_reg", lastRegister).apply(); }
     private String pushStatusJson() {
         JSONObject out = new JSONObject();
-        try { out.put("firebaseInit", App.firebaseInit); out.put("initError", App.initError); out.put("token", fcmToken.isEmpty() ? getSharedPreferences("mkt_push", MODE_PRIVATE).getString("fcm", "") : fcmToken); out.put("tokenError", tokenError); out.put("lastRegister", lastRegister); out.put("hasSessionToken", hasSessionToken); out.put("notificationsAllowed", android.os.Build.VERSION.SDK_INT < 33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == android.content.pm.PackageManager.PERMISSION_GRANTED); } catch (Exception ignored) {}
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences("mkt_push", MODE_PRIVATE);
+            String currentFcm = fcmToken.isEmpty() ? prefs.getString("fcm", "") : fcmToken;
+            String safeFcm = currentFcm == null ? "" : currentFcm;
+            if (safeFcm.length() > 10) safeFcm = safeFcm.substring(0, 10) + "…";
+            boolean permissionAllowed = android.os.Build.VERSION.SDK_INT < 33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            out.put("firebaseInit", App.firebaseInit);
+            out.put("initError", App.initError);
+            out.put("fcmToken", safeFcm);
+            out.put("token", safeFcm);
+            out.put("tokenError", prefs.getString("tok_err", tokenError));
+            out.put("lastRegister", prefs.getString("last_reg", lastRegister));
+            out.put("hasSessionToken", hasSessionToken);
+            out.put("notificationsAllowed", permissionAllowed && NotificationManagerCompat.from(this).areNotificationsEnabled());
+        } catch (Exception ignored) {}
         return out.toString();
     }
     public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(); }); }
     @Override protected void onResume() { super.onResume(); registerPushFromPage(); }
+
+    private static String generateNonce() {
+        byte[] bytes = new byte[16];
+        new SecureRandom().nextBytes(bytes);
+        StringBuilder nonce = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) nonce.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
+        return nonce.toString();
+    }
 
     private void beginGoogleSignIn() {
         if (web == null || isFinishing()) return;
@@ -345,6 +373,7 @@ public class MainActivity extends Activity {
         // Market accounts use their separate market-login.html browser handoff and market-specific nonce.
         try {
             GetSignInWithGoogleOption googleOption = new GetSignInWithGoogleOption.Builder(GOOGLE_WEB_CLIENT_ID)
+                .setNonce(generateNonce())
                 .build();
             GetCredentialRequest request = new GetCredentialRequest.Builder()
                 .addCredentialOption(googleOption)
@@ -465,7 +494,7 @@ public class MainActivity extends Activity {
             JSONObject payload = new JSONObject();
             if (accessToken != null && !accessToken.isEmpty()) {
                 payload.put("accessToken", accessToken);
-                payload.put("expiresIn", 3600);
+                payload.put("expiresIn", 3300);
             } else {
                 payload.put("error", error == null ? "authorization_failed" : error);
             }
