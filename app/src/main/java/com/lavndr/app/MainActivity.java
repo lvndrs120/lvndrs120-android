@@ -300,9 +300,9 @@ public class MainActivity extends Activity {
     private void installSessionPersistenceHook(){if(web==null||!isTrustedOrigin())return;String js="(function(){try{if(window.__lvnSessionHook)return;window.__lvnSessionHook=1;var s=sessionStorage,keys=['appb_token','appb_email','lavndr_token','lavndr_email'];var save=function(){var o={};keys.forEach(function(k){o[k]=s.getItem(k)||''});if(window.LavndrApp&&LavndrApp.saveSession)LavndrApp.saveSession(JSON.stringify(o))};var set=s.setItem.bind(s),rem=s.removeItem.bind(s),clr=s.clear?s.clear.bind(s):null;s.setItem=function(k,v){set(k,v);if(keys.indexOf(k)>=0)save()};s.removeItem=function(k){rem(k);if(keys.indexOf(k)>=0){if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){if(window.LavndrApp)LavndrApp.clearSavedSession()}else save()}};if(clr)s.clear=function(){clr();if(window.LavndrApp)LavndrApp.clearSavedSession()}}catch(e){}})();";web.evaluateJavascript(js,null);}
 
     private void retryPushRegistration() {
-        if (!App.initFirebase(this)) { setTokenError(App.initError); setLastRegister("firebase_unavailable"); return; }
+        if (!App.initFirebase(this)) { setTokenError(App.initError); setLastRegister(false, -1, "firebase_unavailable"); return; }
         com.google.firebase.messaging.FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
-            if (!task.isSuccessful() || task.getResult() == null) { setTokenError(task.getException() == null ? "token_unavailable" : String.valueOf(task.getException().getMessage())); setLastRegister("token_error"); return; }
+            if (!task.isSuccessful() || task.getResult() == null) { setTokenError(task.getException() == null ? "token_unavailable" : String.valueOf(task.getException().getMessage())); setLastRegister(false, -1, task.getException() == null ? "token_unavailable" : String.valueOf(task.getException().getMessage())); return; }
             fcmToken = task.getResult(); setTokenError(""); getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("fcm", fcmToken).apply(); registerPushFromPage();
         });
     }
