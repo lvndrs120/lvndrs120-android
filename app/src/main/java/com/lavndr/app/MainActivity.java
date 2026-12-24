@@ -39,7 +39,6 @@ import java.io.OutputStream;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -370,21 +369,12 @@ public class MainActivity extends Activity {
     public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(); }); }
     @Override protected void onResume() { super.onResume(); registerPushFromPage(); }
 
-    private static String generateNonce() {
-        byte[] bytes = new byte[16];
-        new SecureRandom().nextBytes(bytes);
-        StringBuilder nonce = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) nonce.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
-        return nonce.toString();
-    }
-
     private void beginGoogleSignIn() {
         if (web == null || isFinishing()) return;
         // This bridge serves the site's ordinary Google login (dashboard, business portal and builders).
         // Market accounts use their separate market-login.html browser handoff and market-specific nonce.
         try {
             GetSignInWithGoogleOption googleOption = new GetSignInWithGoogleOption.Builder(GOOGLE_WEB_CLIENT_ID)
-                .setNonce(generateNonce())
                 .build();
             GetCredentialRequest request = new GetCredentialRequest.Builder()
                 .addCredentialOption(googleOption)
