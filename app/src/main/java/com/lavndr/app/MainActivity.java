@@ -256,8 +256,8 @@ public class MainActivity extends Activity {
                 if (isFinishing()) { result.cancel(); return true; }
                 new android.app.AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setMessage(message == null ? "" : message)
-                    .setPositiveButton("نعم", (dialog, which) -> result.confirm())
-                    .setNegativeButton("لا", (dialog, which) -> result.cancel())
+                    .setPositiveButton("موافق", (dialog, which) -> result.confirm())
+                    .setNegativeButton("إلغاء", (dialog, which) -> result.cancel())
                     .setOnCancelListener(dialog -> result.cancel()).show();
                 return true;
             }
