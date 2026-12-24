@@ -19,8 +19,9 @@ import androidx.credentials.CredentialManagerCallback;
 import androidx.credentials.GetCredentialRequest;
 import androidx.credentials.GetCredentialResponse;
 import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
 
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
 import org.json.JSONObject;
@@ -181,9 +182,7 @@ public class MainActivity extends Activity {
         // This bridge serves the site's ordinary Google login (dashboard, business portal and builders).
         // Market accounts use their separate market-login.html browser handoff and market-specific nonce.
         try {
-            GetGoogleIdOption googleOption = new GetGoogleIdOption.Builder()
-                .setServerClientId(GOOGLE_WEB_CLIENT_ID)
-                .setFilterByAuthorizedAccounts(false)
+            GetSignInWithGoogleOption googleOption = new GetSignInWithGoogleOption.Builder(GOOGLE_WEB_CLIENT_ID)
                 .build();
             GetCredentialRequest request = new GetCredentialRequest.Builder()
                 .addCredentialOption(googleOption)
@@ -218,9 +217,10 @@ public class MainActivity extends Activity {
                         }
                     }
                     @Override public void onError(GetCredentialException e) {
-                        String message = e == null ? "" : e.getMessage();
-                        if (message != null && (message.toLowerCase().contains("cancel") || message.toLowerCase().contains("user"))) return;
-                        showSignInError("تعذّر تسجيل الدخول باستخدام Google. تحقق من اتصالك ثم حاول مجدداً.");
+                        if (e instanceof GetCredentialCancellationException) return;
+                        String type = e == null ? "unknown" : e.getType();
+                        String message = e == null ? "Unknown credential error" : e.getMessage();
+                        showSignInError("Google sign-in error [" + type + "]: " + message);
                     }
                 }
             );
