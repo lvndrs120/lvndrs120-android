@@ -88,6 +88,8 @@ public class MainActivity extends Activity {
     private final Runnable sessionSavePoll = new Runnable() { @Override public void run() { saveSessionFromPage(); pushHandler.postDelayed(this, 8000); } };
     private static MainActivity activeInstance;
     private static final String PUSH_URL = "https://weathered-rice-9b91.omsomer1.workers.dev?action=register_device";
+    private static final String LOGIN_DIAGNOSTIC_URL = "https://weathered-rice-9b91.omsomer1.workers.dev";
+    private volatile boolean loginDiagnosticSending = false;
     private static final int REQUEST_GOOGLE_AUTH = 1207;
     private boolean googleAuthorizationPending = false;
     private CredentialManager credentialManager;
@@ -173,6 +175,9 @@ public class MainActivity extends Activity {
             @JavascriptInterface public void signIn() {
                 runOnUiThread(() -> beginGoogleSignIn());
             }
+            @JavascriptInterface public void loginDiagnostic(String payload) {
+                queueLoginDiagnostic(payload);
+            }
             @JavascriptInterface public void authorize(String scopes) {
                 runOnUiThread(() -> beginGoogleAuthorization(scopes));
             }
@@ -252,7 +257,7 @@ public class MainActivity extends Activity {
 
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { super.onPageStarted(view, url, favicon); sessionRestoreAttempted=false; if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { lastPageUrl=url; offlinePageShowing=false; } }
-            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); hideSplash(); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} } }
+            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); hideSplash(); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; installLoginDiagnosticHook(); boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} } }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
@@ -368,6 +373,162 @@ public class MainActivity extends Activity {
     }
     public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(); }); }
     @Override protected void onResume() { super.onResume(); registerPushFromPage(); }
+
+    private void installLoginDiagnosticHook() {
+        if (web == null || !isTrustedOrigin()) return;
+        String js =
+            "(function(){try{if(window.__lvnLoginDiagInstalled)return;window.__lvnLoginDiagInstalled=true;" +
+            "var report=function(stage,error,response){try{var u='';try{var x=new URL(response&&response.url||location.href);u=x.origin+x.pathname;}catch(_){};" +
+            "var p={stage:stage,errorName:String(error&&error.name||''),errorMessage:String(error&&error.message||error||'').slice(0,500)," +
+            "httpStatus:response?Number(response.status||0):0,contentType:response&&response.headers?String(response.headers.get('content-type')||'').slice(0,160):''," +
+            "requestUrl:u,pageUrl:location.origin+location.pathname};" +
+            "if(window.LavndrApp&&typeof LavndrApp.loginDiagnostic==='function')LavndrApp.loginDiagnostic(JSON.stringify(p));}catch(_){}};" +
+            "var original=window.fetch;if(typeof original!=='function')return;window.fetch=function(input,init){var login=false;" +
+            "try{var b=init&&init.body;if(typeof b==='string')login=JSON.parse(b).action==='login';}catch(_){};" +
+            "if(!login)return original.apply(this,arguments);return original.apply(this,arguments).then(function(res){" +
+            "var json=res.json.bind(res);res.json=function(){return json().catch(function(err){report('response_json_failed',err,res);throw err;});};return res;" +
+            "}).catch(function(err){report('fetch_failed',err,null);throw err;});};}catch(_){}})();";
+        web.evaluateJavascript(js, null);
+    }
+
+    private void queueLoginDiagnostic(String raw) {
+        if (raw == null || raw.length() > 4000 || isFinishing()) return;
+        try {
+            JSONObject source = new JSONObject(raw);
+            String stage = source.optString("stage", "");
+            if (!"fetch_failed".equals(stage) && !"response_json_failed".equals(stage)) return;
+            android.content.SharedPreferences prefs = getSharedPreferences("login_diagnostics", MODE_PRIVATE);
+            String installId = prefs.getString("install_id", "");
+            if (installId.isEmpty()) {
+                installId = java.util.UUID.randomUUID().toString();
+                prefs.edit().putString("install_id", installId).apply();
+            }
+            JSONObject record = new JSONObject();
+            record.put("action", "login_diagnostic");
+            record.put("eventId", java.util.UUID.randomUUID().toString());
+            record.put("createdAt", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", java.util.Locale.US).format(new java.util.Date()));
+            record.put("installId", installId);
+            record.put("appVersion", BuildConfig.VERSION_NAME);
+            record.put("versionCode", BuildConfig.VERSION_CODE);
+            record.put("androidVersion", android.os.Build.VERSION.RELEASE == null ? "" : android.os.Build.VERSION.RELEASE);
+            record.put("stage", stage);
+            record.put("errorName", safeDiagnosticText(source.optString("errorName", ""), 100));
+            record.put("errorMessage", safeDiagnosticText(source.optString("errorMessage", ""), 500));
+            record.put("httpStatus", source.optInt("httpStatus", 0));
+            record.put("contentType", safeDiagnosticText(source.optString("contentType", ""), 160));
+            record.put("requestUrl", safeDiagnosticUrl(source.optString("requestUrl", "")));
+            record.put("pageUrl", safeDiagnosticUrl(source.optString("pageUrl", "")));
+            record.put("networkType", loginDiagnosticNetworkType());
+            record.put("online", hasInternetConnection());
+
+            org.json.JSONArray pending;
+            try { pending = new org.json.JSONArray(prefs.getString("pending", "[]")); }
+            catch (Exception ignored) { pending = new org.json.JSONArray(); }
+            pending.put(record);
+            while (pending.length() > 8) {
+                org.json.JSONArray trimmed = new org.json.JSONArray();
+                for (int i = pending.length() - 8; i < pending.length(); i++) trimmed.put(pending.opt(i));
+                pending = trimmed;
+            }
+            prefs.edit().putString("pending", pending.toString()).apply();
+            Log.w("LAVNDR_LOGIN_DIAG", stage + ": " + record.optString("errorName") + " / " + record.optString("errorMessage"));
+            flushPendingLoginDiagnostics();
+        } catch (Exception e) {
+            Log.w("LAVNDR_LOGIN_DIAG", "Could not queue login diagnostic", e);
+        }
+    }
+
+    private String safeDiagnosticText(String value, int max) {
+        String safe = value == null ? "" : value;
+        safe = safe.replaceAll("(?i)bearer\\\\s+[^\\\\s,;]+", "[redacted]");
+        safe = safe.replaceAll("[A-Za-z0-9_-]{20,}\\\\.[A-Za-z0-9_-]{20,}\\\\.[A-Za-z0-9_-]{10,}", "[redacted]");
+        safe = safe.replaceAll("[A-Z0-9._%+-]+@[A-Z0-9.-]+\\\\.[A-Z]{2,}", "[email]");
+        return safe.length() > max ? safe.substring(0, max) : safe;
+    }
+
+    private String safeDiagnosticUrl(String value) {
+        try {
+            Uri uri = Uri.parse(value);
+            if (uri.getScheme() == null || uri.getHost() == null) return "";
+            return uri.getScheme() + "://" + uri.getHost() + (uri.getPort() > 0 ? ":" + uri.getPort() : "") +
+                (uri.getPath() == null ? "" : uri.getPath());
+        } catch (Exception ignored) { return ""; }
+    }
+
+    private String loginDiagnosticNetworkType() {
+        try {
+            Network network = connectivityManager == null ? null : connectivityManager.getActiveNetwork();
+            NetworkCapabilities caps = network == null ? null : connectivityManager.getNetworkCapabilities(network);
+            if (caps == null) return "none";
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "wifi";
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "cellular";
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "ethernet";
+            return "other";
+        } catch (Exception ignored) { return "unknown"; }
+    }
+
+    private void flushPendingLoginDiagnostics() {
+        if (loginDiagnosticSending || isFinishing()) return;
+        loginDiagnosticSending = true;
+        try {
+            pushExecutor.execute(() -> {
+                try {
+                    android.content.SharedPreferences prefs = getSharedPreferences("login_diagnostics", MODE_PRIVATE);
+                    org.json.JSONArray pending;
+                    try { pending = new org.json.JSONArray(prefs.getString("pending", "[]")); }
+                    catch (Exception ignored) { pending = new org.json.JSONArray(); }
+                    for (int i = 0; i < pending.length(); i++) {
+                        JSONObject item = pending.optJSONObject(i);
+                        if (item == null) continue;
+                        HttpURLConnection connection = null;
+                        try {
+                            connection = (HttpURLConnection) new URL(LOGIN_DIAGNOSTIC_URL).openConnection();
+                            connection.setRequestMethod("POST");
+                            connection.setConnectTimeout(10000);
+                            connection.setReadTimeout(12000);
+                            connection.setDoOutput(true);
+                            connection.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
+                            try (OutputStream os = connection.getOutputStream()) {
+                                os.write(item.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                            }
+                            int status = connection.getResponseCode();
+                            java.io.InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
+                            StringBuilder responseText = new StringBuilder();
+                            if (stream != null) try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+                                String line;
+                                while ((line = reader.readLine()) != null) responseText.append(line);
+                            }
+                            JSONObject response = new JSONObject(responseText.toString());
+                            if (status < 200 || status >= 300 || !response.optBoolean("ok", false)) {
+                                Log.w("LAVNDR_LOGIN_DIAG", "Diagnostic endpoint rejected event; HTTP " + status + ", " + response.optString("error", "not_acknowledged"));
+                                break;
+                            }
+                            String eventId = item.optString("eventId", "");
+                            org.json.JSONArray latest;
+                            try { latest = new org.json.JSONArray(prefs.getString("pending", "[]")); }
+                            catch (Exception ignored) { latest = new org.json.JSONArray(); }
+                            org.json.JSONArray remaining = new org.json.JSONArray();
+                            for (int j = 0; j < latest.length(); j++) {
+                                JSONObject queued = latest.optJSONObject(j);
+                                if (queued != null && !eventId.equals(queued.optString("eventId", ""))) remaining.put(queued);
+                            }
+                            prefs.edit().putString("pending", remaining.toString()).apply();
+                        } catch (Exception e) {
+                            Log.w("LAVNDR_LOGIN_DIAG", "Could not send diagnostic; it remains queued", e);
+                            break;
+                        } finally {
+                            if (connection != null) connection.disconnect();
+                        }
+                    }
+                } finally {
+                    loginDiagnosticSending = false;
+                }
+            });
+        } catch (Exception e) {
+            loginDiagnosticSending = false;
+            Log.w("LAVNDR_LOGIN_DIAG", "Diagnostic sender unavailable", e);
+        }
+    }
 
     private void beginGoogleSignIn() {
         if (web == null || isFinishing()) return;
