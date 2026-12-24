@@ -329,7 +329,6 @@ public class MainActivity extends Activity {
             try (OutputStream os = connection.getOutputStream()) { os.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
             int status = connection.getResponseCode(); java.io.InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream(); StringBuilder response = new StringBuilder();
             if (stream != null) try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) response.append(line); }
-            JSONObject result = new JSONObject(response.toString());
             String responseText = response.toString();
             boolean registered = status >= 200 && status < 300 && responseText.toLowerCase(java.util.Locale.ROOT).contains("registered");
             if (registered) getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("reg_key", key).apply();
