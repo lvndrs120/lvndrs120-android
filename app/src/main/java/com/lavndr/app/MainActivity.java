@@ -32,6 +32,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.ValueCallback;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.io.OutputStream;
@@ -84,7 +85,7 @@ public class MainActivity extends Activity {
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
     private android.window.OnBackInvokedCallback predictiveBackCallback;
-    private final Set<String> sessionRestoreAttempted = new HashSet<>();
+    private boolean sessionRestoreAttempted = false;
     private final Runnable sessionSavePoll = new Runnable() { @Override public void run() { saveSessionFromPage(); pushHandler.postDelayed(this, 8000); } };
     private static MainActivity activeInstance;
     private static final String PUSH_URL = "https://weathered-rice-9b91.omsomer1.workers.dev?action=register_device";
@@ -141,7 +142,7 @@ public class MainActivity extends Activity {
         rootLayout.addView(pageProgress, new FrameLayout.LayoutParams(-1, dp(3), Gravity.TOP)); pageProgress.setVisibility(View.GONE);
         splashOverlay = new FrameLayout(this); splashOverlay.setBackgroundColor(Color.parseColor("#04040A"));
         ImageView logo = new ImageView(this); logo.setImageResource(R.drawable.b_splash_logo); logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout.LayoutParams logoParams = new FrameLayout.LayoutParams(dp(170), dp(170), Gravity.CENTER); logoParams.bottomMargin=dp(20); splashOverlay.addView(logo,logoParams);
+        FrameLayout.LayoutParams logoParams = new FrameLayout.LayoutParams(dp(170), dp(170), Gravity.CENTER); logoParams.bottomMargin=dp(24); splashOverlay.addView(logo,logoParams);
         TextView brand = new TextView(this); brand.setText("LAVNDR120"); brand.setTextColor(Color.parseColor("#C9A84C")); brand.setTextSize(22); brand.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL)); brand.setLetterSpacing(0.25f); brand.setGravity(Gravity.CENTER);
         FrameLayout.LayoutParams brandParams = new FrameLayout.LayoutParams(-1,dp(42),Gravity.CENTER); brandParams.topMargin=dp(110); splashOverlay.addView(brand,brandParams);
         rootLayout.addView(splashOverlay,new FrameLayout.LayoutParams(-1,-1)); pushHandler.postDelayed(splashTimeout,8000);
@@ -251,7 +252,7 @@ public class MainActivity extends Activity {
         });
 
         web.setWebViewClient(new WebViewClient() {
-            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { super.onPageStarted(view, url, favicon); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { lastPageUrl=url; offlinePageShowing=false; } }
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { super.onPageStarted(view, url, favicon); sessionRestoreAttempted=false; if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { lastPageUrl=url; offlinePageShowing=false; } }
             @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); hideSplash(); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} } }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
@@ -295,7 +296,7 @@ public class MainActivity extends Activity {
     private void retryCurrentPage(){online=hasInternetConnection();if(web==null)return;showSplashForRetry();web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}else if(!lastPageUrl.isEmpty())web.loadUrl(lastPageUrl);}
     private void saveSessionJson(String raw){try{JSONObject src=new JSONObject(raw==null?"{}":raw),safe=new JSONObject();for(String k:new String[]{"appb_token","appb_email","lavndr_token","lavndr_email"}){String v=src.optString(k,"");if(v.length()>4096)v="";safe.put(k,v);}if(safe.optString("appb_token").isEmpty()&&safe.optString("lavndr_token").isEmpty())getSharedPreferences("web_session",MODE_PRIVATE).edit().remove("builder_session").apply();else getSharedPreferences("web_session",MODE_PRIVATE).edit().putString("builder_session",safe.toString()).apply();}catch(Exception ignored){}}
     private void saveSessionFromPage(){if(web==null||!isTrustedOrigin())return;web.evaluateJavascript("(function(){try{var s=sessionStorage,o={};['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){o[k]=s.getItem(k)||''});return JSON.stringify(o)}catch(e){return '{}'}})()",v->{try{Object d=new org.json.JSONTokener(v==null?"null":v).nextValue();if(d instanceof String)saveSessionJson((String)d);}catch(Exception ignored){}});}
-    private boolean restoreBuilderSession(String url){if(web==null||!isTrustedUrl(url)||sessionRestoreAttempted.contains(url))return false;sessionRestoreAttempted.add(url);String saved=getSharedPreferences("web_session",MODE_PRIVATE).getString("builder_session","{}");try{JSONObject d=new JSONObject(saved);if(d.optString("appb_token").isEmpty()&&d.optString("lavndr_token").isEmpty())return false;String js="(function(){try{var s=sessionStorage;if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){var d="+JSONObject.quote(saved)+";['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){if(d[k])s.setItem(k,d[k])});location.reload()}}catch(e){}})();";web.evaluateJavascript(js,null);return true;}catch(Exception ignored){return false;}}
+    private boolean restoreBuilderSession(String url){if(web==null||!isTrustedUrl(url)||sessionRestoreAttempted)return false;sessionRestoreAttempted=true;String saved=getSharedPreferences("web_session",MODE_PRIVATE).getString("builder_session","{}");try{JSONObject d=new JSONObject(saved);if(d.optString("appb_token").isEmpty()&&d.optString("lavndr_token").isEmpty())return false;String js="(function(){try{var s=sessionStorage;if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){var d="+JSONObject.quote(saved)+";['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){if(d[k])s.setItem(k,d[k])});location.reload()}}catch(e){}})();";web.evaluateJavascript(js,null);return true;}catch(Exception ignored){return false;}}
     private void installSessionPersistenceHook(){if(web==null||!isTrustedOrigin())return;String js="(function(){try{if(window.__lvnSessionHook)return;window.__lvnSessionHook=1;var s=sessionStorage,keys=['appb_token','appb_email','lavndr_token','lavndr_email'];var save=function(){var o={};keys.forEach(function(k){o[k]=s.getItem(k)||''});if(window.LavndrApp&&LavndrApp.saveSession)LavndrApp.saveSession(JSON.stringify(o))};var set=s.setItem.bind(s),rem=s.removeItem.bind(s),clr=s.clear?s.clear.bind(s):null;s.setItem=function(k,v){set(k,v);if(keys.indexOf(k)>=0)save()};s.removeItem=function(k){rem(k);if(keys.indexOf(k)>=0){if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){if(window.LavndrApp)LavndrApp.clearSavedSession()}else save()}};if(clr)s.clear=function(){clr();if(window.LavndrApp)LavndrApp.clearSavedSession()}}catch(e){}})();";web.evaluateJavascript(js,null);}
 
     private void retryPushRegistration() {
@@ -313,8 +314,8 @@ public class MainActivity extends Activity {
                 String raw = decoded instanceof String ? (String) decoded : "{}";
                 JSONObject session = new JSONObject(raw); String sessionToken = session.optString("token", "");
                 hasSessionToken = !sessionToken.isEmpty(); if (!hasSessionToken || fcmToken.isEmpty()) return;
-                String key = digest(sessionToken + ":" + fcmToken);
-                if (key.equals(getSharedPreferences("mkt_push", MODE_PRIVATE).getString("registered_pair", "")) || key.equals(registeringPair)) return;
+                String key = sessionToken.substring(Math.max(0, sessionToken.length() - 24)) + "|" + fcmToken.substring(Math.max(0, fcmToken.length() - 24));
+                if (key.equals(getSharedPreferences("mkt_push", MODE_PRIVATE).getString("reg_key", "")) || key.equals(registeringPair)) return;
                 registeringPair = key; pushExecutor.execute(() -> postPushRegistration(sessionToken, fcmToken, key));
             } catch (Exception ignored) {}
         });
@@ -329,14 +330,25 @@ public class MainActivity extends Activity {
             int status = connection.getResponseCode(); java.io.InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream(); StringBuilder response = new StringBuilder();
             if (stream != null) try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) response.append(line); }
             JSONObject result = new JSONObject(response.toString());
-            if (status >= 200 && status < 300 && !result.has("error")) { getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("registered_pair", key).apply(); setLastRegister("success"); }
-            else setLastRegister("http_" + status + ":" + result.optString("error", "registration_failed"));
-        } catch (Exception e) { setLastRegister("network_error:" + String.valueOf(e.getMessage())); }
+            String responseText = response.toString();
+            boolean registered = status >= 200 && status < 300 && responseText.toLowerCase(java.util.Locale.ROOT).contains("registered");
+            if (registered) getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("reg_key", key).apply();
+            setLastRegister(registered, status, "");
+        } catch (Exception e) { setLastRegister(false, connection == null ? -1 : safeResponseCode(connection), String.valueOf(e.getMessage())); }
         finally { if (connection != null) connection.disconnect(); registeringPair = ""; }
     }
     private static String digest(String value) { try { byte[] b = MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)); StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format(java.util.Locale.ROOT, "%02x", x)); return s.toString(); } catch (Exception e) { return String.valueOf(value.hashCode()); } }
     private void setTokenError(String value) { tokenError = value == null ? "" : value; getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("tok_err", tokenError).apply(); }
-    private void setLastRegister(String value) { lastRegister = value == null ? "" : value; getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("last_reg", lastRegister).apply(); }
+    private int safeResponseCode(HttpURLConnection connection) { try { return connection == null ? -1 : connection.getResponseCode(); } catch (Exception ignored) { return -1; } }
+    private void setLastRegister(boolean ok, int httpCode, String exception) {
+        try {
+            JSONObject result = new JSONObject(); result.put("ok", ok); result.put("http", httpCode);
+            result.put("exception", exception == null ? "" : exception);
+            lastRegister = result.toString();
+            getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("last_reg", lastRegister).apply();
+            Log.i("LAVNDR_PUSH", lastRegister);
+        } catch (Exception ignored) { Log.w("LAVNDR_PUSH", "Could not persist registration result"); }
+    }
     private String pushStatusJson() {
         JSONObject out = new JSONObject();
         try {
@@ -496,9 +508,9 @@ public class MainActivity extends Activity {
                 payload.put("accessToken", accessToken);
                 payload.put("expiresIn", 3300);
             } else {
-                payload.put("error", error == null ? "authorization_failed" : error);
+                payload.put("error", normalizeAuthorizationError(error));
             }
-            String js = "if(window.__lvnAuth)window.__lvnAuth(" + JSONObject.quote(payload.toString()) + ");";
+            String js = "if(typeof window.__lvnAuth==='function')window.__lvnAuth(" + payload.toString() + ");";
             web.evaluateJavascript(js, null);
         } catch (Exception ignored) {}
     }
@@ -539,12 +551,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String normalizeAuthorizationError(String error) {
+        String value = error == null ? "" : error.toLowerCase(java.util.Locale.ROOT);
+        if (value.contains("cancel")) return "cancelled";
+        if (value.contains("denied") || value.contains("consent")) return "denied";
+        if (value.contains("no_token") || value.contains("access_token") || value.contains("empty_google")) return "no_token";
+        return "failed";
+    }
+
     private void showSignInError(String message) {
         runOnUiThread(() -> {
-            if (web == null) return;
-            String js = "(function(){var m=document.getElementById('loginMsg');if(m)m.textContent="
-                + JSONObject.quote(message) + ";var b=document.getElementById('gsiButtonWrap');if(b)b.style.display='block';})();";
-            web.evaluateJavascript(js, null);
+            if (isFinishing()) return;
+            String safe = message == null ? "تعذّر تسجيل الدخول. حاول مرة أخرى." : message;
+            safe = safe.replaceAll("(?i)eyJ[a-zA-Z0-9_-]{20,}\\.[a-zA-Z0-9_-]{10,}\\.[a-zA-Z0-9_-]{10,}", "[بيانات مخفية]");
+            safe = safe.replaceAll("(?i)(access.?token|id.?token|credential)\\s*[:=]\\s*[^\\s,;]+", "$1: [بيانات مخفية]");
+            new android.app.AlertDialog.Builder(MainActivity.this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("تعذّر تسجيل الدخول")
+                .setMessage(safe)
+                .setPositiveButton("حسناً", (dialog, which) -> dialog.dismiss())
+                .show();
         });
     }
 
