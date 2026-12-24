@@ -395,6 +395,7 @@ public class MainActivity extends Activity {
             "try{" +
             "var report=function(stage,error,response,url){try{" +
             "var u='';try{var x=new URL(url||(response&&response.url)||location.href);u=x.origin+x.pathname;}catch(_){};" +
+            "if(window.__lvnLoginDiagSent)return;window.__lvnLoginDiagSent=true;" +
             "var p={stage:stage,errorName:String(error&&error.name||''),errorMessage:String(error&&error.message||error||'').slice(0,500)," +
             "httpStatus:response?Number(response.status||0):0,contentType:response&&response.headers?String(response.headers.get('content-type')||'').slice(0,160):''," +
             "requestUrl:u,pageUrl:location.origin+location.pathname};" +
@@ -405,14 +406,14 @@ public class MainActivity extends Activity {
             "if(b instanceof URLSearchParams)return b.get('action')==='login';}catch(_){}return false;};" +
             "if(typeof window.fetch==='function'&&!window.__lvnLoginDiagFetch){var original=window.fetch;" +
             "window.fetch=function(input,init){var url='';try{url=typeof input==='string'?input:(input&&input.url)||'';}catch(_){};" +
-            "var body=init&&init.body;var login=isLoginBody(body);" +
+            "var body=init&&init.body;var workerUrl=/weathered-rice-9b91\\.omsomer1\\.workers\\.dev/i.test(url);var login=isLoginBody(body)||(workerUrl&&!!window.__lvnLoginDiagPending);if(login)window.__lvnLoginDiagPending=false;" +
             "if(!login&&input&&typeof Request!=='undefined'&&input instanceof Request){try{var clone=input.clone();return clone.text().then(function(t){" +
-            "var yes=isLoginBody(t);var args=Array.prototype.slice.call(arguments);var promise=original.apply(this,[input,init]);" +
+            "var yes=isLoginBody(t)||(/weathered-rice-9b91\\.omsomer1\\.workers\\.dev/i.test(url)&&!!window.__lvnLoginDiagPending);if(yes)window.__lvnLoginDiagPending=false;var promise=original.apply(this,[input,init]);" +
             "return yes?promise.then(function(res){var j=res.json.bind(res);res.json=function(){return j().catch(function(e){report('response_json_failed',e,res,url);throw e;});};return res;})" +
             ".catch(function(e){report('fetch_failed',e,null,url);throw e;}):promise;" +
             "}.bind(this));}catch(_){}};" +
             "var promise=original.apply(this,arguments);if(!login)return promise;" +
-            "return promise.then(function(res){var j=res.json.bind(res);res.json=function(){return j().catch(function(e){report('response_json_failed',e,res,url);throw e;});};return res;})" +
+            "return promise.then(function(res){if(res.status>=400)report('fetch_failed',new Error('HTTP '+res.status),res,url);var j=res.json.bind(res);res.json=function(){return j().catch(function(e){report('response_json_failed',e,res,url);throw e;});};return res;})" +
             ".catch(function(e){report('fetch_failed',e,null,url);throw e;});};" +
             "window.__lvnLoginDiagFetch=true;}" +
             "if(typeof XMLHttpRequest!=='undefined'&&!window.__lvnLoginDiagXhr){var xo=XMLHttpRequest.prototype.open,xs=XMLHttpRequest.prototype.send;" +
@@ -594,6 +595,7 @@ public class MainActivity extends Activity {
                                 String token = googleCredential.getIdToken();
                                 if (token == null || token.isEmpty()) throw new IllegalStateException("Empty Google ID token");
                                 String js = "(function(){if(typeof window.handleCredentialResponse!=='function')return false;"
+                                    + "window.__lvnLoginDiagPending=true;window.__lvnLoginDiagSent=false;"
                                     + "window.handleCredentialResponse({credential:" + JSONObject.quote(token) + "});return true;})()";
                                 if (web != null) {
                                     web.evaluateJavascript(js, result -> {
