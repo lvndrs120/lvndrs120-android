@@ -10,7 +10,7 @@ on:
       version_code:
         description: "Android version code; for public publishing it must exceed the current public version"
         required: true
-        default: "7"
+        default: "13"
       publish_public:
         description: "Publish this APK to the public website download path"
         type: boolean
