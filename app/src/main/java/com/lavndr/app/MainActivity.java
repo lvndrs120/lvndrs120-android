@@ -173,6 +173,9 @@ public class MainActivity extends Activity {
             @JavascriptInterface public void signIn() {
                 runOnUiThread(() -> beginGoogleSignIn());
             }
+            @JavascriptInterface public void authDiagnostic(String message) {
+                runOnUiThread(() -> showSignInError("تفاصيل فشل التحقق من الخادم: " + (message == null ? "unknown" : message)));
+            }
             @JavascriptInterface public void authorize(String scopes) {
                 runOnUiThread(() -> beginGoogleAuthorization(scopes));
             }
@@ -252,7 +255,7 @@ public class MainActivity extends Activity {
 
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { super.onPageStarted(view, url, favicon); sessionRestoreAttempted=false; if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { lastPageUrl=url; offlinePageShowing=false; } }
-            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); hideSplash(); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} } }
+            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); hideSplash(); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; installAuthDiagnostics(); boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} } }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
@@ -368,6 +371,23 @@ public class MainActivity extends Activity {
     }
     public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(); }); }
     @Override protected void onResume() { super.onResume(); registerPushFromPage(); }
+
+    private void installAuthDiagnostics() {
+        if (web == null) return;
+        String js = "(function(){try{if(window.__lavndrAuthDiagInstalled)return;window.__lavndrAuthDiagInstalled=true;"
+            + "var original=window.fetch.bind(window);window.fetch=function(input,init){"
+            + "var body=init&&typeof init.body==='string'?init.body:'';var isLogin=body.indexOf('\\\"action\\\":\\\"login\\\"')>=0||body.indexOf('\\\"action\\\": \\\"login\\\"')>=0;"
+            + "var p=original(input,init);if(!isLogin)return p;"
+            + "return p.then(function(response){try{var copy=response.clone();copy.text().then(function(raw){"
+            + "var info={http:response.status,contentType:response.headers.get('content-type')||''};"
+            + "try{var data=JSON.parse(raw);if(data&&(data.error||!data.token)){info.error=data.error||data.message||'login_response_missing_token';if(data.code!==undefined)info.code=data.code;}}"
+            + "catch(e){info.error='response_not_json';info.sample=String(raw||'').slice(0,180).replace(/[\\r\\n]+/g,' ');}"
+            + "if(!response.ok||info.error){if(window.LavndrApp&&window.LavndrApp.authDiagnostic)window.LavndrApp.authDiagnostic(JSON.stringify(info));}"
+            + "}).catch(function(e){if(window.LavndrApp&&window.LavndrApp.authDiagnostic)window.LavndrApp.authDiagnostic('response_read_error: '+e.message);});}catch(e){}return response;"
+            + "},function(error){if(window.LavndrApp&&window.LavndrApp.authDiagnostic)window.LavndrApp.authDiagnostic('fetch_error: '+(error&&error.name||'Error')+': '+(error&&error.message||String(error)));throw error;});};"
+            + "}catch(e){}})();";
+        web.evaluateJavascript(js, null);
+    }
 
     private void beginGoogleSignIn() {
         if (web == null || isFinishing()) return;
