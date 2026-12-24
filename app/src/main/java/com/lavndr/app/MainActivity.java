@@ -393,7 +393,8 @@ public class MainActivity extends Activity {
         String js =
             "(function(){" +
             "try{" +
-            "var report=function(stage,error,response,url){try{" +
+            "var showStage=function(stage,detail){try{var box=document.getElementById('lvnLoginLiveStatus');if(!box){box=document.createElement('div');box.id='lvnLoginLiveStatus';box.style.cssText='display:block;margin:16px auto 0;padding:12px 14px;max-width:320px;width:calc(100% - 28px);box-sizing:border-box;border:1px solid rgba(201,168,76,.55);border-radius:12px;background:rgba(201,168,76,.08);color:#e8d7a4;text-align:right;font:12px/1.8 sans-serif;direction:rtl;white-space:normal;word-break:break-word';var msg=document.getElementById('loginMsg');if(msg&&msg.parentNode)msg.parentNode.insertBefore(box,msg.nextSibling);else document.body.appendChild(box);}var labels={google_signin_started:'١. بدأ تسجيل الدخول عبر Google',google_credential_received:'٢. تم استلام بيانات الحساب من Google',google_handler_invoked:'٣. يجري تسليم بيانات الحساب لصفحة الدخول',google_handler_missing:'تعذر العثور على معالج تسجيل الدخول في الصفحة',google_credential_error:'توقفت خطوة التحقق من Google',google_credential_start_error:'تعذر بدء نافذة التحقق من Google',google_credential_invalid:'أعادت Google بيانات اعتماد غير متوقعة',worker_request_started:'٤. يجري الاتصال بخادم LAVNDR120',worker_response:'٥. وصل رد خادم LAVNDR120',fetch_failed:'فشل الاتصال بالخادم',response_json_failed:'وصل رد الخادم لكن تعذرت قراءة بياناته'};var h=document.createElement('div');h.style.cssText='font-weight:700;color:#F0D080';h.textContent=labels[stage]||String(stage||'حالة تسجيل الدخول');var d=document.createElement('div');d.style.cssText='margin-top:4px;color:#ddd';d.textContent=String(detail||'').slice(0,220);box.replaceChildren(h,d);}catch(_){}};window.__lvnShowLoginStage=showStage;" +
+            "var report=function(stage,error,response,url){try{showStage(stage,String(error&&error.message||error||''));" +
             "var u='';try{var x=new URL(url||(response&&response.url)||location.href);u=x.origin+x.pathname;}catch(_){};" +
             "if(window.__lvnLoginDiagSent)return;window.__lvnLoginDiagSent=true;" +
             "var p={stage:stage,errorName:String(error&&error.name||''),errorMessage:String(error&&error.message||error||'').slice(0,500)," +
@@ -406,14 +407,14 @@ public class MainActivity extends Activity {
             "if(b instanceof URLSearchParams)return b.get('action')==='login';}catch(_){}return false;};" +
             "if(typeof window.fetch==='function'&&!window.__lvnLoginDiagFetch){var original=window.fetch;" +
             "window.fetch=function(input,init){var url='';try{url=typeof input==='string'?input:(input&&input.url)||'';}catch(_){};" +
-            "var body=init&&init.body;var workerUrl=/weathered-rice-9b91\\.omsomer1\\.workers\\.dev/i.test(url);var login=isLoginBody(body)||(workerUrl&&!!window.__lvnLoginDiagPending);if(login)window.__lvnLoginDiagPending=false;" +
+            "var body=init&&init.body;var workerUrl=/weathered-rice-9b91\\.omsomer1\\.workers\\.dev/i.test(url);var login=isLoginBody(body)||(workerUrl&&!!window.__lvnLoginDiagPending);if(login){window.__lvnLoginDiagPending=false;showStage('worker_request_started','بدأ إرسال طلب التحقق إلى الخادم.');}" +
             "if(!login&&input&&typeof Request!=='undefined'&&input instanceof Request){try{var clone=input.clone();return clone.text().then(function(t){" +
             "var yes=isLoginBody(t)||(/weathered-rice-9b91\\.omsomer1\\.workers\\.dev/i.test(url)&&!!window.__lvnLoginDiagPending);if(yes)window.__lvnLoginDiagPending=false;var promise=original.apply(this,[input,init]);" +
             "return yes?promise.then(function(res){var j=res.json.bind(res);res.json=function(){return j().catch(function(e){report('response_json_failed',e,res,url);throw e;});};return res;})" +
             ".catch(function(e){report('fetch_failed',e,null,url);throw e;}):promise;" +
             "}.bind(this));}catch(_){}};" +
             "var promise=original.apply(this,arguments);if(!login)return promise;" +
-            "return promise.then(function(res){if(res.status>=400)report('fetch_failed',new Error('HTTP '+res.status),res,url);var j=res.json.bind(res);res.json=function(){return j().catch(function(e){report('response_json_failed',e,res,url);throw e;});};return res;})" +
+            "return promise.then(function(res){if(login){showStage('worker_response','وصل رد الخادم: HTTP '+res.status);try{res.clone().json().then(function(data){if(data&&data.error)showStage('worker_response','رد الخادم: '+String(data.error).slice(0,120));else if(data&&data.token)showStage('worker_response','تحقق الخادم من الحساب بنجاح.');else showStage('worker_response','وصل رد الخادم، لكن بيانات الدخول غير مكتملة.');}).catch(function(){showStage('worker_response','وصل رد الخادم: HTTP '+res.status+' (تعذرت قراءة JSON)');});}catch(_){}}if(res.status>=400)report('fetch_failed',new Error('HTTP '+res.status),res,url);var j=res.json.bind(res);res.json=function(){return j().catch(function(e){report('response_json_failed',e,res,url);throw e;});};return res;})" +
             ".catch(function(e){report('fetch_failed',e,null,url);throw e;});};" +
             "window.__lvnLoginDiagFetch=true;}" +
             "if(typeof XMLHttpRequest!=='undefined'&&!window.__lvnLoginDiagXhr){var xo=XMLHttpRequest.prototype.open,xs=XMLHttpRequest.prototype.send;" +
@@ -652,6 +653,16 @@ public class MainActivity extends Activity {
             diagnostic.put("requestUrl", requestUrl == null ? "" : requestUrl);
             diagnostic.put("pageUrl", web == null ? "" : web.getUrl());
             queueLoginDiagnostic(diagnostic.toString());
+            final String visibleStage = stage;
+            final String visibleDetail = safeDiagnosticText(errorMessage == null ? "" : errorMessage, 220);
+            runOnUiThread(() -> {
+                try {
+                    if (web == null) return;
+                    String js = "if(window.__lvnShowLoginStage)window.__lvnShowLoginStage(" +
+                        JSONObject.quote(visibleStage) + "," + JSONObject.quote(visibleDetail) + ");";
+                    web.evaluateJavascript(js, null);
+                } catch (Exception ignored) {}
+            });
         } catch (Exception e) {
             Log.w("LAVNDR_LOGIN_DIAG", "Could not create Google sign-in stage record", e);
         }
