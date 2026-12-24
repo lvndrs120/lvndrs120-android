@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
     private FrameLayout rootLayout;
     private FrameLayout splashOverlay;
     private ProgressBar pageProgress;
+    private final Runnable progressHideRunnable = () -> { if(pageProgress!=null) pageProgress.setVisibility(View.GONE); };
     private final Runnable splashTimeout = () -> hideSplash();
     private ValueCallback<Uri[]> fileChooserCallback;
     private static final int REQUEST_FILE_CHOOSER = 1208;
@@ -218,7 +219,20 @@ public class MainActivity extends Activity {
         }, "LavndrMkt");
 
         web.setWebChromeClient(new android.webkit.WebChromeClient() {
-            @Override public void onProgressChanged(WebView view,int progress){if(pageProgress!=null){pageProgress.setProgress(progress);pageProgress.setVisibility(progress>=100?View.GONE:View.VISIBLE);}if(progress>=100)hideSplash();}
+            @Override public void onProgressChanged(WebView view,int progress){
+                if(pageProgress!=null){
+                    if(progress<100){
+                        pushHandler.removeCallbacks(progressHideRunnable);
+                        pageProgress.setProgress(progress);
+                        pageProgress.setVisibility(View.VISIBLE);
+                    } else {
+                        pageProgress.setProgress(100);
+                        pushHandler.removeCallbacks(progressHideRunnable);
+                        pushHandler.postDelayed(progressHideRunnable,450);
+                    }
+                }
+                if(progress>=100)hideSplash();
+            }
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
                 if (fileChooserCallback != null) { fileChooserCallback.onReceiveValue(null); fileChooserCallback = null; }
                 fileChooserCallback = callback;
@@ -406,6 +420,11 @@ public class MainActivity extends Activity {
             "XMLHttpRequest.prototype.send=function(body){var x=this,login=isLoginBody(body);if(login){x.addEventListener('error',function(e){report('fetch_failed',e,null,x.__lvnDiagUrl);});" +
             "x.addEventListener('load',function(){if(x.status===0)report('fetch_failed',new Error('XHR status 0'),null,x.__lvnDiagUrl);});}" +
             "return xs.apply(this,arguments);};window.__lvnLoginDiagXhr=true;}" +
+            "if(!window.__lvnLoginDiagUi){var loginMsg=document.getElementById('loginMsg');if(loginMsg){var uiReported=false;" +
+            "var checkLoginUi=function(){var msg=String(loginMsg.textContent||'');if(!uiReported&&/فشل الاتصال|connection failed/i.test(msg)){" +
+            "uiReported=true;report('fetch_failed',new Error('Login UI displayed connection failure'),null,location.href);}};" +
+            "new MutationObserver(checkLoginUi).observe(loginMsg,{childList:true,subtree:true,characterData:true});" +
+            "checkLoginUi();window.__lvnLoginDiagUi=true;}}" +
             "}catch(e){try{console.warn('LAVNDR login diagnostic hook',e);}catch(_){}}})();";
         web.evaluateJavascript(js, null);
     }
@@ -592,11 +611,29 @@ public class MainActivity extends Activity {
                         if (e instanceof GetCredentialCancellationException) return;
                         String type = e == null ? "unknown" : e.getType();
                         String message = e == null ? "Unknown credential error" : e.getMessage();
+                        try {
+                            JSONObject diagnostic = new JSONObject();
+                            diagnostic.put("stage", "fetch_failed");
+                            diagnostic.put("errorName", "GoogleCredentialError:" + type);
+                            diagnostic.put("errorMessage", message == null ? "Google credential selection failed" : message);
+                            diagnostic.put("requestUrl", "");
+                            diagnostic.put("pageUrl", web == null ? "" : web.getUrl());
+                            queueLoginDiagnostic(diagnostic.toString());
+                        } catch (Exception ignored) {}
                         showSignInError("Google sign-in error [" + type + "]: " + message);
                     }
                 }
             );
         } catch (Exception e) {
+            try {
+                JSONObject diagnostic = new JSONObject();
+                diagnostic.put("stage", "fetch_failed");
+                diagnostic.put("errorName", "GoogleCredentialStartError");
+                diagnostic.put("errorMessage", e.getMessage() == null ? "Could not start Google credential flow" : e.getMessage());
+                diagnostic.put("requestUrl", "");
+                diagnostic.put("pageUrl", web == null ? "" : web.getUrl());
+                queueLoginDiagnostic(diagnostic.toString());
+            } catch (Exception ignored) {}
             showSignInError("تعذّر بدء تسجيل الدخول باستخدام Google.");
         }
     }
