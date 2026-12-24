@@ -372,6 +372,7 @@ public class MainActivity extends Activity {
     public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(); }); }
     @Override protected void onResume() { super.onResume(); registerPushFromPage(); }
 
+    // Login diagnostics inspect only the login response; no credential/token values are logged.
     private void installAuthDiagnostics() {
         if (web == null) return;
         String js = "(function(){try{if(window.__lavndrAuthDiagInstalled)return;window.__lavndrAuthDiagInstalled=true;"
