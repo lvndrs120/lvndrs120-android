@@ -377,17 +377,36 @@ public class MainActivity extends Activity {
     private void installLoginDiagnosticHook() {
         if (web == null || !isTrustedOrigin()) return;
         String js =
-            "(function(){try{if(window.__lvnLoginDiagInstalled)return;window.__lvnLoginDiagInstalled=true;" +
-            "var report=function(stage,error,response){try{var u='';try{var x=new URL(response&&response.url||location.href);u=x.origin+x.pathname;}catch(_){};" +
+            "(function(){" +
+            "try{" +
+            "var report=function(stage,error,response,url){try{" +
+            "var u='';try{var x=new URL(url||(response&&response.url)||location.href);u=x.origin+x.pathname;}catch(_){};" +
             "var p={stage:stage,errorName:String(error&&error.name||''),errorMessage:String(error&&error.message||error||'').slice(0,500)," +
             "httpStatus:response?Number(response.status||0):0,contentType:response&&response.headers?String(response.headers.get('content-type')||'').slice(0,160):''," +
             "requestUrl:u,pageUrl:location.origin+location.pathname};" +
-            "if(window.LavndrApp&&typeof LavndrApp.loginDiagnostic==='function')LavndrApp.loginDiagnostic(JSON.stringify(p));}catch(_){}};" +
-            "var original=window.fetch;if(typeof original!=='function')return;window.fetch=function(input,init){var login=false;" +
-            "try{var b=init&&init.body;if(typeof b==='string')login=JSON.parse(b).action==='login';}catch(_){};" +
-            "if(!login)return original.apply(this,arguments);return original.apply(this,arguments).then(function(res){" +
-            "var json=res.json.bind(res);res.json=function(){return json().catch(function(err){report('response_json_failed',err,res);throw err;});};return res;" +
-            "}).catch(function(err){report('fetch_failed',err,null);throw err;});};}catch(_){}})();";
+            "if(window.LavndrApp&&typeof window.LavndrApp.loginDiagnostic==='function')window.LavndrApp.loginDiagnostic(JSON.stringify(p));" +
+            "}catch(_){}};" +
+            "var isLoginBody=function(b){try{if(typeof b==='string')return JSON.parse(b).action==='login';" +
+            "if(b&&typeof b==='object'&&typeof b.action==='string')return b.action==='login';" +
+            "if(b instanceof URLSearchParams)return b.get('action')==='login';}catch(_){}return false;};" +
+            "if(typeof window.fetch==='function'&&!window.__lvnLoginDiagFetch){var original=window.fetch;" +
+            "window.fetch=function(input,init){var url='';try{url=typeof input==='string'?input:(input&&input.url)||'';}catch(_){};" +
+            "var body=init&&init.body;var login=isLoginBody(body);" +
+            "if(!login&&input&&typeof Request!=='undefined'&&input instanceof Request){try{var clone=input.clone();return clone.text().then(function(t){" +
+            "var yes=isLoginBody(t);var args=Array.prototype.slice.call(arguments);var promise=original.apply(this,[input,init]);" +
+            "return yes?promise.then(function(res){var j=res.json.bind(res);res.json=function(){return j().catch(function(e){report('response_json_failed',e,res,url);throw e;});};return res;})" +
+            ".catch(function(e){report('fetch_failed',e,null,url);throw e;}):promise;" +
+            "}.bind(this));}catch(_){}};" +
+            "var promise=original.apply(this,arguments);if(!login)return promise;" +
+            "return promise.then(function(res){var j=res.json.bind(res);res.json=function(){return j().catch(function(e){report('response_json_failed',e,res,url);throw e;});};return res;})" +
+            ".catch(function(e){report('fetch_failed',e,null,url);throw e;});};" +
+            "window.__lvnLoginDiagFetch=true;}" +
+            "if(typeof XMLHttpRequest!=='undefined'&&!window.__lvnLoginDiagXhr){var xo=XMLHttpRequest.prototype.open,xs=XMLHttpRequest.prototype.send;" +
+            "XMLHttpRequest.prototype.open=function(m,u){this.__lvnDiagUrl=String(u||'');return xo.apply(this,arguments);};" +
+            "XMLHttpRequest.prototype.send=function(body){var x=this,login=isLoginBody(body);if(login){x.addEventListener('error',function(e){report('fetch_failed',e,null,x.__lvnDiagUrl);});" +
+            "x.addEventListener('load',function(){if(x.status===0)report('fetch_failed',new Error('XHR status 0'),null,x.__lvnDiagUrl);});}" +
+            "return xs.apply(this,arguments);};window.__lvnLoginDiagXhr=true;}" +
+            "}catch(e){try{console.warn('LAVNDR login diagnostic hook',e);}catch(_){}}})();";
         web.evaluateJavascript(js, null);
     }
 
