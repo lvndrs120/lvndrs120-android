@@ -81,6 +81,7 @@ public class MainActivity extends Activity {
     private String lastPageUrl = "";
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private android.window.OnBackInvokedCallback predictiveBackCallback;
     private final Set<String> sessionRestoreAttempted = new HashSet<>();
     private final Runnable sessionSavePoll = new Runnable() { @Override public void run() { saveSessionFromPage(); pushHandler.postDelayed(this, 15000); } };
     private static MainActivity activeInstance;
@@ -102,6 +103,7 @@ public class MainActivity extends Activity {
         activeInstance = this;
         getWindow().setStatusBarColor(Color.parseColor("#0a0a10"));
         credentialManager = CredentialManager.create(getBaseContext());
+        if (android.os.Build.VERSION.SDK_INT >= 33) { predictiveBackCallback = this::handleBackNavigation; getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, predictiveBackCallback); }
 
         if (android.os.Build.VERSION.SDK_INT >= 33
             && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
@@ -389,8 +391,11 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isBuilderAuthorizationPage() { try { Uri u=Uri.parse(web==null?"":web.getUrl()); String p=u.getPath(); return "https".equals(u.getScheme()) && HOST.equals(u.getHost()) && ("/builder.html".equals(p) || "/market-builder.html".equals(p)); } catch(Exception e){return false;} }
+
     private void beginGoogleAuthorization(String requestedScopes) {
         if (web == null || isFinishing()) return;
+        if (!isBuilderAuthorizationPage()) { sendGoogleAuthorizationResult(null, "authorization_not_allowed_on_this_page"); return; }
         if (googleAuthorizationPending) {
             sendGoogleAuthorizationResult(null, "authorization_in_progress");
             return;
@@ -544,10 +549,12 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         pushHandler.removeCallbacksAndMessages(null);
         if(connectivityManager!=null&&networkCallback!=null){try{connectivityManager.unregisterNetworkCallback(networkCallback);}catch(Exception ignored){}networkCallback=null;}
+        if(android.os.Build.VERSION.SDK_INT>=33&&predictiveBackCallback!=null){try{getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(predictiveBackCallback);}catch(Exception ignored){}predictiveBackCallback=null;}
         if (fileChooserCallback != null) { fileChooserCallback.onReceiveValue(null); fileChooserCallback = null; }
         if (web != null) { web.stopLoading(); web.removeAllViews(); web.destroy(); web = null; }
         if (activeInstance == this) activeInstance = null;
         pushExecutor.shutdownNow(); super.onDestroy();
     }
-    @Override public void onBackPressed() { if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
+    private void handleBackNavigation() { if (web != null && web.canGoBack()) web.goBack(); else finish(); }
+    @Override public void onBackPressed() { handleBackNavigation(); }
 }
