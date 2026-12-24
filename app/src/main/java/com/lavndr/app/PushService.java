@@ -12,7 +12,7 @@ import java.util.Map;
 
 public class PushService extends FirebaseMessagingService {
     @Override public void onNewToken(String token) {
-        getSharedPreferences("mkt_push", Context.MODE_PRIVATE).edit().putString("fcm", token).apply();
+        getSharedPreferences("mkt_push", Context.MODE_PRIVATE).edit().putString("fcm", token).remove("tok_err").apply();
         MainActivity.onFcmTokenChanged(token);
     }
 
