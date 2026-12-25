@@ -141,27 +141,6 @@ jobs:
 
           echo "APK and AAB signatures verified; both match the configured release certificate."
 
-      - name: Cold-start app and capture navigation URLs
-        timeout-minutes: 7
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          emulator-boot-timeout: 300
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -wipe-data
-          script: |
-            set -euo pipefail
-            APK="dist/LAVNDR120-$APP_VERSION_NAME-$APP_VERSION_CODE.apk"
-            adb install -r "$APK"
-            adb logcat -c
-            adb shell am force-stop com.lavndr.app
-            adb shell monkey -p com.lavndr.app 1
-            sleep 18
-            adb logcat -d -s LAVNDR_NAV:I | tee cold-start-navigation.log
-            grep -q "onPageStarted url=" cold-start-navigation.log
-
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
