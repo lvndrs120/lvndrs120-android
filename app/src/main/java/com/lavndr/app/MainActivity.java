@@ -19,6 +19,9 @@ import android.webkit.CookieManager;
 import android.content.res.ColorStateList;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import java.util.HashSet;
 import java.util.Set;
 import android.os.Bundle;
@@ -87,7 +90,10 @@ public class MainActivity extends Activity {
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
     private android.window.OnBackInvokedCallback predictiveBackCallback;
-    private boolean sessionRestoreAttempted = false;
+    private ScriptHandler sessionRestoreScript;
+    private boolean splashDismissed = false;
+    private boolean splashHidePending = false;
+    private final Runnable splashSettle = () -> hideSplash();
     private final Runnable sessionSavePoll = new Runnable() { @Override public void run() { saveSessionFromPage(); pushHandler.postDelayed(this, 8000); } };
     private static MainActivity activeInstance;
     private static final String PUSH_URL = "https://weathered-rice-9b91.omsomer1.workers.dev?action=register_device";
@@ -169,7 +175,7 @@ public class MainActivity extends Activity {
             @JavascriptInterface public void retry() { runOnUiThread(() -> retryCurrentPage()); }
             @JavascriptInterface public String getSavedSession() { try { return isTrustedOrigin() ? getSharedPreferences("web_session", MODE_PRIVATE).getString("builder_session", "{}") : "{}"; } catch (Exception ignored) { return "{}"; } }
             @JavascriptInterface public void saveSession(String value) { try { if (isTrustedOrigin()) saveSessionJson(value); } catch (Exception ignored) {} }
-            @JavascriptInterface public void clearSavedSession() { try { if (isTrustedOrigin()) getSharedPreferences("web_session", MODE_PRIVATE).edit().remove("builder_session").apply(); } catch (Exception ignored) {} }
+            @JavascriptInterface public void clearSavedSession() { try { if (isTrustedOrigin()) { getSharedPreferences("web_session", MODE_PRIVATE).edit().remove("builder_session").apply(); runOnUiThread(() -> refreshSessionRestoreScript()); } } catch (Exception ignored) {} }
             @JavascriptInterface public String fcm() {
                 try { return getSharedPreferences("mkt_push", MODE_PRIVATE).getString("fcm", ""); }
                 catch (Exception ignored) { return ""; }
@@ -218,21 +224,21 @@ public class MainActivity extends Activity {
 
         web.setWebChromeClient(new android.webkit.WebChromeClient() {
             @Override public void onProgressChanged(WebView view,int progress){
-                // WebView can emit late subresource progress callbacks after the main
-                // page reached 100%. Do not restart the gold bar until a new page load.
                 if(pageProgress!=null&&!pageProgressFinished){
-                    if(progress<100){
+                    boolean splashVisible = splashOverlay != null && splashOverlay.getVisibility() == View.VISIBLE;
+                    if(splashVisible){
+                        pageProgress.setVisibility(View.GONE);
+                    } else if(progress<100){
                         pushHandler.removeCallbacks(progressHideRunnable);
                         pageProgress.setProgress(progress);
                         pageProgress.setVisibility(View.VISIBLE);
                     } else {
-                        pageProgressFinished=true;
                         pageProgress.setProgress(100);
+                        pageProgress.setVisibility(View.VISIBLE);
                         pushHandler.removeCallbacks(progressHideRunnable);
                         pushHandler.postDelayed(progressHideRunnable,250);
                     }
                 }
-                if(progress>=100)hideSplash();
             }
             @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
                 if (fileChooserCallback != null) { fileChooserCallback.onReceiveValue(null); fileChooserCallback = null; }
@@ -271,9 +277,48 @@ public class MainActivity extends Activity {
         });
 
         web.setWebViewClient(new WebViewClient() {
-            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { super.onPageStarted(view, url, favicon); currentPageUrl = url == null ? "" : url; pageProgressFinished=false; sessionRestoreAttempted=false; if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { lastPageUrl=url; offlinePageShowing=false; } }
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                currentPageUrl = url == null ? "" : url;
+                Log.i("LAVNDR_NAV", "onPageStarted url=" + currentPageUrl);
+                pageProgressFinished = false;
+                pushHandler.removeCallbacks(progressHideRunnable);
+                pushHandler.removeCallbacks(splashSettle);
+                if (pageProgress != null) {
+                    pageProgress.setProgress(0);
+                    pageProgress.setVisibility(splashOverlay != null && splashOverlay.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                }
+                if (!splashDismissed && splashOverlay != null) {
+                    splashOverlay.animate().cancel();
+                    splashHidePending = false;
+                    splashOverlay.setAlpha(1f);
+                    splashOverlay.setVisibility(View.VISIBLE);
+                }
+                if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) {
+                    lastPageUrl = url;
+                    offlinePageShowing = false;
+                }
+            }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) { super.doUpdateVisitedHistory(view, url, isReload); currentPageUrl = url == null ? "" : url; }
-            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); currentPageUrl = url == null ? "" : url; pageProgressFinished=true; if(pageProgress!=null){pushHandler.removeCallbacks(progressHideRunnable);pageProgress.setVisibility(View.GONE);} hideSplash(); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} registerPushFromPage(false); } }
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                currentPageUrl = url == null ? "" : url;
+                pageProgressFinished = true;
+                if (pageProgress != null) {
+                    pushHandler.removeCallbacks(progressHideRunnable);
+                    pageProgress.setVisibility(View.GONE);
+                }
+                if (!splashDismissed && splashOverlay != null && splashOverlay.getVisibility() == View.VISIBLE) {
+                    pushHandler.removeCallbacks(splashSettle);
+                    pushHandler.postDelayed(splashSettle, 700);
+                }
+                if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) {
+                    offlinePageShowing = false;
+                    installSessionPersistenceHook();
+                    saveSessionFromPage();
+                    registerPushFromPage(false);
+                }
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
@@ -294,6 +339,7 @@ public class MainActivity extends Activity {
             }
         });
 
+        refreshSessionRestoreScript();
         if (state == null) {
             String deepLink = deepUrl(getIntent());
             web.loadUrl(deepLink != null ? deepLink : homeUrl());
@@ -306,17 +352,70 @@ public class MainActivity extends Activity {
     }
 
     private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
-    private void showSplashForRetry(){if(splashOverlay==null)return;pushHandler.removeCallbacks(splashTimeout);splashOverlay.animate().cancel();splashOverlay.setAlpha(1f);splashOverlay.setVisibility(View.VISIBLE);pushHandler.postDelayed(splashTimeout,8000);}
-    private void hideSplash(){if(splashOverlay!=null&&splashOverlay.getVisibility()==View.VISIBLE){splashOverlay.animate().alpha(0f).setDuration(350).withEndAction(()->{if(splashOverlay!=null)splashOverlay.setVisibility(View.GONE);}).start();pushHandler.removeCallbacks(splashTimeout);}}
+    private void showSplashForRetry(){if(splashOverlay==null)return;splashDismissed=false;splashHidePending=false;pushHandler.removeCallbacks(splashSettle);pushHandler.removeCallbacks(splashTimeout);splashOverlay.animate().cancel();splashOverlay.setAlpha(1f);splashOverlay.setVisibility(View.VISIBLE);if(pageProgress!=null)pageProgress.setVisibility(View.GONE);pushHandler.postDelayed(splashTimeout,8000);}
+    private void hideSplash(){
+        if(splashOverlay==null||splashDismissed||splashHidePending)return;
+        splashHidePending=true;
+        pushHandler.removeCallbacks(splashTimeout);
+        pushHandler.removeCallbacks(splashSettle);
+        splashOverlay.animate().alpha(0f).setDuration(350).withEndAction(()->{
+            splashHidePending=false;
+            splashDismissed=true;
+            if(splashOverlay!=null)splashOverlay.setVisibility(View.GONE);
+            if(pageProgress!=null&&!pageProgressFinished)pageProgress.setVisibility(View.VISIBLE);
+        }).start();
+    }
     private boolean isTrustedUrl(String v){try{Uri u=Uri.parse(v);return "https".equals(u.getScheme())&&HOST.equals(u.getHost());}catch(Exception e){return false;}}
     private boolean isTrustedOrigin(){return isTrustedUrl(currentPageUrl);}
     private boolean hasInternetConnection(){try{Network n=connectivityManager==null?null:connectivityManager.getActiveNetwork();NetworkCapabilities c=n==null?null:connectivityManager.getNetworkCapabilities(n);return c!=null&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);}catch(Exception e){return false;}}
     private void monitorDefaultNetwork(){if(connectivityManager==null||networkCallback!=null)return;networkCallback=new ConnectivityManager.NetworkCallback(){@Override public void onAvailable(Network n){runOnUiThread(()->updateNetworkState(true));}@Override public void onLost(Network n){runOnUiThread(()->updateNetworkState(hasInternetConnection()));}@Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){runOnUiThread(()->updateNetworkState(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)));}};try{connectivityManager.registerDefaultNetworkCallback(networkCallback);}catch(Exception ignored){}}
     private void updateNetworkState(boolean c){online=c;if(web!=null)web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online&&offlinePageShowing&&web!=null){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}}
     private void retryCurrentPage(){online=hasInternetConnection();if(web==null)return;showSplashForRetry();web.getSettings().setCacheMode(online?WebSettings.LOAD_DEFAULT:WebSettings.LOAD_CACHE_ELSE_NETWORK);if(online){offlinePageShowing=false;web.loadUrl(lastPageUrl.isEmpty()?homeUrl():lastPageUrl);}else if(!lastPageUrl.isEmpty())web.loadUrl(lastPageUrl);}
-    private void saveSessionJson(String raw){try{JSONObject src=new JSONObject(raw==null?"{}":raw),safe=new JSONObject();for(String k:new String[]{"appb_token","appb_email","lavndr_token","lavndr_email"}){String v=src.optString(k,"");if(v.length()>4096)v="";safe.put(k,v);}if(safe.optString("appb_token").isEmpty()&&safe.optString("lavndr_token").isEmpty())getSharedPreferences("web_session",MODE_PRIVATE).edit().remove("builder_session").apply();else getSharedPreferences("web_session",MODE_PRIVATE).edit().putString("builder_session",safe.toString()).apply();}catch(Exception ignored){}}
+    private void saveSessionJson(String raw){
+        try {
+            JSONObject src = new JSONObject(raw == null ? "{}" : raw), safe = new JSONObject();
+            for (String k : new String[]{"appb_token","appb_email","lavndr_token","lavndr_email"}) {
+                String v = src.optString(k, "");
+                if (v.length() > 4096) v = "";
+                safe.put(k, v);
+            }
+            android.content.SharedPreferences.Editor editor = getSharedPreferences("web_session", MODE_PRIVATE).edit();
+            if (safe.optString("appb_token").isEmpty() && safe.optString("lavndr_token").isEmpty()) editor.remove("builder_session");
+            else editor.putString("builder_session", safe.toString());
+            editor.apply();
+            runOnUiThread(this::refreshSessionRestoreScript);
+        } catch (Exception ignored) {}
+    }
+    private void refreshSessionRestoreScript() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread(this::refreshSessionRestoreScript);
+            return;
+        }
+        if (web == null) return;
+        if (sessionRestoreScript != null) {
+            try { sessionRestoreScript.remove(); } catch (Exception ignored) {}
+            sessionRestoreScript = null;
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT, web)) {
+            Log.w("LAVNDR_SESSION", "Document-start script unsupported; session auto-restore skipped without reload.");
+            return;
+        }
+        String saved = getSharedPreferences("web_session", MODE_PRIVATE).getString("builder_session", "{}");
+        try {
+            JSONObject data = new JSONObject(saved);
+            if (data.optString("appb_token").isEmpty() && data.optString("lavndr_token").isEmpty()) return;
+            String script = "(function(){try{var s=window.sessionStorage,d=" + JSONObject.quote(saved) + ";"
+                + "['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){"
+                + "if(s.getItem(k)===null&&d[k])s.setItem(k,d[k]);});"
+                + "}catch(e){}})();";
+            sessionRestoreScript = WebViewCompat.addDocumentStartJavaScript(
+                web, script, java.util.Collections.singleton("https://lvndrs120.github.io"));
+            Log.i("LAVNDR_SESSION", "Registered origin-restricted document-start session restore.");
+        } catch (Exception error) {
+            Log.w("LAVNDR_SESSION", "Could not register document-start session restore.", error);
+        }
+    }
     private void saveSessionFromPage(){if(web==null||!isTrustedOrigin())return;web.evaluateJavascript("(function(){try{var s=sessionStorage,o={};['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){o[k]=s.getItem(k)||''});return JSON.stringify(o)}catch(e){return '{}'}})()",v->{try{Object d=new org.json.JSONTokener(v==null?"null":v).nextValue();if(d instanceof String)saveSessionJson((String)d);}catch(Exception ignored){}});}
-    private boolean restoreBuilderSession(String url){if(web==null||!isTrustedUrl(url)||sessionRestoreAttempted)return false;sessionRestoreAttempted=true;String saved=getSharedPreferences("web_session",MODE_PRIVATE).getString("builder_session","{}");try{JSONObject d=new JSONObject(saved);if(d.optString("appb_token").isEmpty()&&d.optString("lavndr_token").isEmpty())return false;String js="(function(){try{var s=sessionStorage;if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){var d="+JSONObject.quote(saved)+";['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){if(d[k])s.setItem(k,d[k])});location.reload()}}catch(e){}})();";web.evaluateJavascript(js,null);return true;}catch(Exception ignored){return false;}}
     private void installSessionPersistenceHook(){if(web==null||!isTrustedOrigin())return;String js="(function(){try{if(window.__lvnSessionHook)return;window.__lvnSessionHook=1;var s=sessionStorage,keys=['appb_token','appb_email','lavndr_token','lavndr_email'];var save=function(){var o={};keys.forEach(function(k){o[k]=s.getItem(k)||''});try{if(window.LavndrApp&&typeof window.LavndrApp.saveSession==='function')window.LavndrApp.saveSession(JSON.stringify(o));}catch(e){}};var notify=function(){try{if(window.LavndrApp&&typeof window.LavndrApp.sessionChanged==='function')window.LavndrApp.sessionChanged();}catch(e){}};var set=s.setItem.bind(s),rem=s.removeItem.bind(s),clr=s.clear?s.clear.bind(s):null;s.setItem=function(k,v){set(k,v);if(keys.indexOf(k)>=0)save();if((k==='lavndr_token'||k==='mkv2_token')&&v)notify()};s.removeItem=function(k){rem(k);if(k==='lavndr_token'||k==='mkv2_token')notify();if(keys.indexOf(k)>=0){if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}else save()}};if(clr)s.clear=function(){clr();notify();try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}}catch(e){}})();";web.evaluateJavascript(js,null);}
 
     private void retryPushRegistration() {
