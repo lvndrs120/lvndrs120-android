@@ -407,7 +407,7 @@ public class MainActivity extends Activity {
             try { sessionRestoreScript.remove(); } catch (Exception ignored) {}
             sessionRestoreScript = null;
         }
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT, web)) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             Log.w("LAVNDR_SESSION", "Document-start script unsupported; session auto-restore skipped without reload.");
             return;
         }
