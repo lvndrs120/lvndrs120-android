@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
     private volatile String fcmToken = "";
     private volatile String tokenError = "";
     private volatile String lastRegister = "not_attempted";
-    private volatile String registeringPair = "";
+    private final Set<String> registeringPairs = java.util.Collections.synchronizedSet(new HashSet<>());
     private volatile boolean hasSessionToken = false;
     private volatile boolean online = true;
     private volatile boolean offlinePageShowing = false;
@@ -165,7 +165,8 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(Color.parseColor("#04040A"));
 
         web.addJavascriptInterface(new Object() {
-            @JavascriptInterface public String pushRetry() { runOnUiThread(() -> { retryPushRegistration(); saveSessionFromPage(); }); return "started"; }
+            @JavascriptInterface public String pushRetry() { runOnUiThread(() -> { saveSessionFromPage(); retryPushRegistration(); }); return "started"; }
+            @JavascriptInterface public void sessionChanged() { runOnUiThread(() -> registerPushFromPage(false)); }
             @JavascriptInterface public String pushStatus() { return pushStatusJson(); }
             @JavascriptInterface public boolean isApp() { return true; }
             @JavascriptInterface public void retry() { runOnUiThread(() -> retryCurrentPage()); }
@@ -278,7 +279,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) { super.onPageStarted(view, url, favicon); currentPageUrl = url == null ? "" : url; pageProgressFinished=false; sessionRestoreAttempted=false; if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { lastPageUrl=url; offlinePageShowing=false; } }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) { super.doUpdateVisitedHistory(view, url, isReload); currentPageUrl = url == null ? "" : url; }
-            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); currentPageUrl = url == null ? "" : url; pageProgressFinished=true; if(pageProgress!=null){pushHandler.removeCallbacks(progressHideRunnable);pageProgress.setVisibility(View.GONE);} hideSplash(); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; installLoginDiagnosticHook(); boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} } }
+            @Override public void onPageFinished(WebView view, String url) { super.onPageFinished(view, url); currentPageUrl = url == null ? "" : url; pageProgressFinished=true; if(pageProgress!=null){pushHandler.removeCallbacks(progressHideRunnable);pageProgress.setVisibility(View.GONE);} hideSplash(); if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) { offlinePageShowing=false; installLoginDiagnosticHook(); boolean restoring=restoreBuilderSession(url); if(!restoring){installSessionPersistenceHook();saveSessionFromPage();} registerPushFromPage(false); } }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
@@ -322,51 +323,100 @@ public class MainActivity extends Activity {
     private void saveSessionJson(String raw){try{JSONObject src=new JSONObject(raw==null?"{}":raw),safe=new JSONObject();for(String k:new String[]{"appb_token","appb_email","lavndr_token","lavndr_email"}){String v=src.optString(k,"");if(v.length()>4096)v="";safe.put(k,v);}if(safe.optString("appb_token").isEmpty()&&safe.optString("lavndr_token").isEmpty())getSharedPreferences("web_session",MODE_PRIVATE).edit().remove("builder_session").apply();else getSharedPreferences("web_session",MODE_PRIVATE).edit().putString("builder_session",safe.toString()).apply();}catch(Exception ignored){}}
     private void saveSessionFromPage(){if(web==null||!isTrustedOrigin())return;web.evaluateJavascript("(function(){try{var s=sessionStorage,o={};['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){o[k]=s.getItem(k)||''});return JSON.stringify(o)}catch(e){return '{}'}})()",v->{try{Object d=new org.json.JSONTokener(v==null?"null":v).nextValue();if(d instanceof String)saveSessionJson((String)d);}catch(Exception ignored){}});}
     private boolean restoreBuilderSession(String url){if(web==null||!isTrustedUrl(url)||sessionRestoreAttempted)return false;sessionRestoreAttempted=true;String saved=getSharedPreferences("web_session",MODE_PRIVATE).getString("builder_session","{}");try{JSONObject d=new JSONObject(saved);if(d.optString("appb_token").isEmpty()&&d.optString("lavndr_token").isEmpty())return false;String js="(function(){try{var s=sessionStorage;if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){var d="+JSONObject.quote(saved)+";['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){if(d[k])s.setItem(k,d[k])});location.reload()}}catch(e){}})();";web.evaluateJavascript(js,null);return true;}catch(Exception ignored){return false;}}
-    private void installSessionPersistenceHook(){if(web==null||!isTrustedOrigin())return;String js="(function(){try{if(window.__lvnSessionHook)return;window.__lvnSessionHook=1;var s=sessionStorage,keys=['appb_token','appb_email','lavndr_token','lavndr_email'];var save=function(){var o={};keys.forEach(function(k){o[k]=s.getItem(k)||''});try{if(window.LavndrApp&&typeof window.LavndrApp.saveSession==='function')window.LavndrApp.saveSession(JSON.stringify(o));}catch(e){}};var set=s.setItem.bind(s),rem=s.removeItem.bind(s),clr=s.clear?s.clear.bind(s):null;s.setItem=function(k,v){set(k,v);if(keys.indexOf(k)>=0)save()};s.removeItem=function(k){rem(k);if(keys.indexOf(k)>=0){if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}else save()}};if(clr)s.clear=function(){clr();try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}}catch(e){}})();";web.evaluateJavascript(js,null);}
+    private void installSessionPersistenceHook(){if(web==null||!isTrustedOrigin())return;String js="(function(){try{if(window.__lvnSessionHook)return;window.__lvnSessionHook=1;var s=sessionStorage,keys=['appb_token','appb_email','lavndr_token','lavndr_email'];var save=function(){var o={};keys.forEach(function(k){o[k]=s.getItem(k)||''});try{if(window.LavndrApp&&typeof window.LavndrApp.saveSession==='function')window.LavndrApp.saveSession(JSON.stringify(o));}catch(e){}};var notify=function(){try{if(window.LavndrApp&&typeof window.LavndrApp.sessionChanged==='function')window.LavndrApp.sessionChanged();}catch(e){}};var set=s.setItem.bind(s),rem=s.removeItem.bind(s),clr=s.clear?s.clear.bind(s):null;s.setItem=function(k,v){set(k,v);if(keys.indexOf(k)>=0)save();if((k==='lavndr_token'||k==='mkv2_token')&&v)notify()};s.removeItem=function(k){rem(k);if(k==='lavndr_token'||k==='mkv2_token')notify();if(keys.indexOf(k)>=0){if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}else save()}};if(clr)s.clear=function(){clr();notify();try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}}catch(e){}})();";web.evaluateJavascript(js,null);}
 
     private void retryPushRegistration() {
-        if (!App.initFirebase(this)) { setTokenError(App.initError); setLastRegister(false, -1, "firebase_unavailable"); return; }
+        if (!App.initFirebase(this)) { setTokenError(App.initError); setLastRegister("none", false, -1, "FIREBASE_UNAVAILABLE"); return; }
         com.google.firebase.messaging.FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
-            if (!task.isSuccessful() || task.getResult() == null) { setTokenError(task.getException() == null ? "token_unavailable" : String.valueOf(task.getException().getMessage())); setLastRegister(false, -1, task.getException() == null ? "token_unavailable" : String.valueOf(task.getException().getMessage())); return; }
-            fcmToken = task.getResult(); setTokenError(""); getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("fcm", fcmToken).apply(); registerPushFromPage();
+            if (!task.isSuccessful() || task.getResult() == null) {
+                String error = task.getException() == null ? "TOKEN_UNAVAILABLE" : task.getException().getClass().getSimpleName();
+                setTokenError(error); setLastRegister("none", false, -1, error); return;
+            }
+            fcmToken = task.getResult(); setTokenError("");
+            getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("fcm", fcmToken).apply();
+            registerPushFromPage(true);
         });
     }
-    private void registerPushFromPage() {
-        if (web == null || isFinishing()) return;
-        web.evaluateJavascript("(function(){try{return JSON.stringify({token:sessionStorage.getItem('mkv2_token')||'',email:sessionStorage.getItem('mkv2_email')||''})}catch(e){return '{}'}})()", value -> {
+
+    private void registerPushFromPage() { registerPushFromPage(false); }
+
+    private void registerPushFromPage(boolean ignoreDedupe) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            pushHandler.post(() -> registerPushFromPage(ignoreDedupe));
+            return;
+        }
+        if (web == null || isFinishing() || !isTrustedOrigin()) return;
+        web.evaluateJavascript("(function(){try{return JSON.stringify({mainToken:sessionStorage.getItem('lavndr_token')||'',marketToken:sessionStorage.getItem('mkv2_token')||''})}catch(e){return '{}'}})()", value -> {
             try {
                 Object decoded = new org.json.JSONTokener(value == null ? "null" : value).nextValue();
                 String raw = decoded instanceof String ? (String) decoded : "{}";
-                JSONObject session = new JSONObject(raw); String sessionToken = session.optString("token", "");
-                hasSessionToken = !sessionToken.isEmpty(); if (!hasSessionToken || fcmToken.isEmpty()) return;
-                String key = sessionToken.substring(Math.max(0, sessionToken.length() - 24)) + "|" + fcmToken.substring(Math.max(0, fcmToken.length() - 24));
-                if (key.equals(getSharedPreferences("mkt_push", MODE_PRIVATE).getString("reg_key", "")) || key.equals(registeringPair)) return;
-                registeringPair = key; pushExecutor.execute(() -> postPushRegistration(sessionToken, fcmToken, key));
-            } catch (Exception ignored) {}
+                JSONObject sessions = new JSONObject(raw);
+                String mainToken = sessions.optString("mainToken", "");
+                String marketToken = sessions.optString("marketToken", "");
+                hasSessionToken = !mainToken.isEmpty() || !marketToken.isEmpty();
+                if (!hasSessionToken) { setLastRegister("none", false, -1, "NO_SESSION_TOKEN"); return; }
+                if (fcmToken.isEmpty()) { setLastRegister("none", false, -1, "FCM_TOKEN_UNAVAILABLE"); return; }
+                if (!mainToken.isEmpty()) enqueuePushRegistration("main", mainToken, fcmToken, ignoreDedupe);
+                if (!marketToken.isEmpty()) enqueuePushRegistration("market", marketToken, fcmToken, ignoreDedupe);
+            } catch (Exception e) {
+                hasSessionToken = false;
+                setLastRegister("none", false, -1, "SESSION_READ_FAILED");
+            }
         });
     }
-    private void postPushRegistration(String sessionToken, String token, String key) {
+
+    private void enqueuePushRegistration(String sessionType, String sessionToken, String token, boolean ignoreDedupe) {
+        String key = digest(sessionType + "|" + sessionToken + "|" + token);
+        String preferenceKey = sessionType.equals("main") ? "reg_key_main" : "reg_key_market";
+        if (!ignoreDedupe && key.equals(getSharedPreferences("mkt_push", MODE_PRIVATE).getString(preferenceKey, ""))) return;
+        if (!registeringPairs.add(key)) return;
+        pushExecutor.execute(() -> postPushRegistration(sessionType, sessionToken, token, preferenceKey, key));
+    }
+
+    private void postPushRegistration(String sessionType, String sessionToken, String token, String preferenceKey, String key) {
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(PUSH_URL).openConnection(); connection.setRequestMethod("POST"); connection.setConnectTimeout(15000); connection.setReadTimeout(20000); connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "text/plain;charset=utf-8"); connection.setRequestProperty("Authorization", "Bearer " + sessionToken);
-            JSONObject body = new JSONObject(); body.put("action", "register_device"); body.put("token", sessionToken); body.put("fcmToken", token);
-            try (OutputStream os = connection.getOutputStream()) { os.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
-            int status = connection.getResponseCode(); java.io.InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream(); StringBuilder response = new StringBuilder();
-            if (stream != null) try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) response.append(line); }
-            String responseText = response.toString();
-            boolean registered = status >= 200 && status < 300 && responseText.toLowerCase(java.util.Locale.ROOT).contains("registered");
-            if (registered) getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("reg_key", key).apply();
-            setLastRegister(registered, status, "");
-        } catch (Exception e) { setLastRegister(false, connection == null ? -1 : safeResponseCode(connection), String.valueOf(e.getMessage())); }
-        finally { if (connection != null) connection.disconnect(); registeringPair = ""; }
+            connection = (HttpURLConnection) new URL(PUSH_URL).openConnection();
+            connection.setRequestMethod("POST"); connection.setConnectTimeout(15000); connection.setReadTimeout(20000); connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "text/plain;charset=utf-8");
+            connection.setRequestProperty("Authorization", "Bearer " + sessionToken);
+            JSONObject body = new JSONObject();
+            body.put("action", "register_device"); body.put("token", sessionToken); body.put("fcmToken", token);
+            try (OutputStream os = connection.getOutputStream()) {
+                os.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            int status = connection.getResponseCode();
+            java.io.InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
+            StringBuilder response = new StringBuilder();
+            if (stream != null) try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+                String line; while ((line = reader.readLine()) != null) response.append(line);
+            }
+            boolean registered = false;
+            String error = "";
+            try {
+                JSONObject result = new JSONObject(response.toString());
+                registered = status >= 200 && status < 300 && !result.has("error");
+                if (!registered) error = result.has("error") ? result.optString("error", "REGISTRATION_REJECTED") : "HTTP_" + status;
+            } catch (Exception invalidJson) {
+                error = "INVALID_RESPONSE_JSON";
+            }
+            if (registered) getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString(preferenceKey, key).apply();
+            setLastRegister(sessionType, registered, status, error);
+        } catch (Exception e) {
+            setLastRegister(sessionType, false, connection == null ? -1 : safeResponseCode(connection), e.getClass().getSimpleName());
+        } finally {
+            if (connection != null) connection.disconnect();
+            registeringPairs.remove(key);
+        }
     }
     private static String digest(String value) { try { byte[] b = MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)); StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format(java.util.Locale.ROOT, "%02x", x)); return s.toString(); } catch (Exception e) { return String.valueOf(value.hashCode()); } }
     private void setTokenError(String value) { tokenError = value == null ? "" : value; getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("tok_err", tokenError).apply(); }
     private int safeResponseCode(HttpURLConnection connection) { try { return connection == null ? -1 : connection.getResponseCode(); } catch (Exception ignored) { return -1; } }
-    private void setLastRegister(boolean ok, int httpCode, String exception) {
+    private void setLastRegister(String sessionType, boolean ok, int httpCode, String exception) {
         try {
-            JSONObject result = new JSONObject(); result.put("ok", ok); result.put("http", httpCode);
+            JSONObject result = new JSONObject();
+            result.put("session", sessionType == null ? "none" : sessionType);
+            result.put("ok", ok); result.put("http", httpCode);
             result.put("exception", exception == null ? "" : exception);
             lastRegister = result.toString();
             getSharedPreferences("mkt_push", MODE_PRIVATE).edit().putString("last_reg", lastRegister).apply();
@@ -392,7 +442,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         return out.toString();
     }
-    public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(); }); }
+    public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(true); }); }
     @Override protected void onResume() { super.onResume(); registerPushFromPage(); flushPendingLoginDiagnostics(); }
 
     private void installLoginDiagnosticHook() {
