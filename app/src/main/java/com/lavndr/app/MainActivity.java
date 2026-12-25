@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
     private ScriptHandler sessionRestoreScript;
     private boolean splashDismissed = false;
     private boolean splashHidePending = false;
+    private long splashDeadlineUptime = 0L;
     private final Runnable splashSettle = () -> hideSplash();
     private final Runnable sessionSavePoll = new Runnable() { @Override public void run() { saveSessionFromPage(); pushHandler.postDelayed(this, 8000); } };
     private static MainActivity activeInstance;
@@ -153,7 +154,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams logoParams = new FrameLayout.LayoutParams(dp(170), dp(170), Gravity.CENTER); logoParams.bottomMargin=dp(24); splashOverlay.addView(logo,logoParams);
         TextView brand = new TextView(this); brand.setText("LAVNDR120"); brand.setTextColor(Color.parseColor("#C9A84C")); brand.setTextSize(22); brand.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL)); brand.setLetterSpacing(0.25f); brand.setGravity(Gravity.CENTER);
         FrameLayout.LayoutParams brandParams = new FrameLayout.LayoutParams(-1,dp(42),Gravity.CENTER); brandParams.topMargin=dp(110); splashOverlay.addView(brand,brandParams);
-        rootLayout.addView(splashOverlay,new FrameLayout.LayoutParams(-1,-1)); pushHandler.postDelayed(splashTimeout,8000);
+        rootLayout.addView(splashOverlay,new FrameLayout.LayoutParams(-1,-1)); splashDeadlineUptime = android.os.SystemClock.uptimeMillis() + 8000L; scheduleSplashTimeout();
 
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -289,6 +290,7 @@ public class MainActivity extends Activity {
                     pageProgress.setVisibility(splashOverlay != null && splashOverlay.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
                 }
                 if (!splashDismissed && splashOverlay != null) {
+                    scheduleSplashTimeout();
                     splashOverlay.animate().cancel();
                     splashHidePending = false;
                     splashOverlay.setAlpha(1f);
@@ -352,15 +354,16 @@ public class MainActivity extends Activity {
     }
 
     private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
-    private void showSplashForRetry(){if(splashOverlay==null)return;splashDismissed=false;splashHidePending=false;pushHandler.removeCallbacks(splashSettle);pushHandler.removeCallbacks(splashTimeout);splashOverlay.animate().cancel();splashOverlay.setAlpha(1f);splashOverlay.setVisibility(View.VISIBLE);if(pageProgress!=null)pageProgress.setVisibility(View.GONE);pushHandler.postDelayed(splashTimeout,8000);}
+    private void scheduleSplashTimeout(){pushHandler.removeCallbacks(splashTimeout);long remaining=Math.max(0L,splashDeadlineUptime-android.os.SystemClock.uptimeMillis());pushHandler.postDelayed(splashTimeout,remaining);}
+    private void showSplashForRetry(){if(splashOverlay==null)return;splashDismissed=false;splashHidePending=false;splashDeadlineUptime=android.os.SystemClock.uptimeMillis()+8000L;pushHandler.removeCallbacks(splashSettle);splashOverlay.animate().cancel();splashOverlay.setAlpha(1f);splashOverlay.setVisibility(View.VISIBLE);if(pageProgress!=null)pageProgress.setVisibility(View.GONE);scheduleSplashTimeout();}
     private void hideSplash(){
         if(splashOverlay==null||splashDismissed||splashHidePending)return;
         splashHidePending=true;
-        pushHandler.removeCallbacks(splashTimeout);
         pushHandler.removeCallbacks(splashSettle);
         splashOverlay.animate().alpha(0f).setDuration(350).withEndAction(()->{
             splashHidePending=false;
             splashDismissed=true;
+            pushHandler.removeCallbacks(splashTimeout);
             if(splashOverlay!=null)splashOverlay.setVisibility(View.GONE);
             if(pageProgress!=null&&!pageProgressFinished)pageProgress.setVisibility(View.VISIBLE);
         }).start();
