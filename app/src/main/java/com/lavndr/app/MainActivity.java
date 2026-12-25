@@ -382,11 +382,19 @@ public class MainActivity extends Activity {
                 if (v.length() > 4096) v = "";
                 safe.put(k, v);
             }
-            android.content.SharedPreferences.Editor editor = getSharedPreferences("web_session", MODE_PRIVATE).edit();
-            if (safe.optString("appb_token").isEmpty() && safe.optString("lavndr_token").isEmpty()) editor.remove("builder_session");
-            else editor.putString("builder_session", safe.toString());
-            editor.apply();
-            runOnUiThread(this::refreshSessionRestoreScript);
+            android.content.SharedPreferences prefs = getSharedPreferences("web_session", MODE_PRIVATE);
+            String current = prefs.getString("builder_session", null);
+            boolean hasToken = !safe.optString("appb_token").isEmpty() || !safe.optString("lavndr_token").isEmpty();
+            if (hasToken) {
+                String updated = safe.toString();
+                if (!updated.equals(current)) {
+                    prefs.edit().putString("builder_session", updated).apply();
+                    runOnUiThread(this::refreshSessionRestoreScript);
+                }
+            } else if (current != null) {
+                prefs.edit().remove("builder_session").apply();
+                runOnUiThread(this::refreshSessionRestoreScript);
+            }
         } catch (Exception ignored) {}
     }
     private void refreshSessionRestoreScript() {
