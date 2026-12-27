@@ -163,7 +163,7 @@ public class MainActivity extends Activity {
         catch (Exception ignored) {}
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setTextZoom(100); settings.setMediaPlaybackRequiresUserGesture(false); settings.setSupportMultipleWindows(true); settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        settings.setTextZoom(100); settings.setMediaPlaybackRequiresUserGesture(false); settings.setSupportMultipleWindows(true); settings.setJavaScriptCanOpenWindowsAutomatically(false);
         CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(web,true); web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         settings.setCacheMode(online ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
         web.setBackgroundColor(Color.parseColor("#04040A"));
