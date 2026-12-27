@@ -795,6 +795,9 @@ public class MainActivity extends Activity {
 
     private void routePopupUrl(Uri uri) {
         if (uri == null) return;
+        // Google consent for the builder's sheet-sharing action is handled by the native
+        // Android authorization flow; do not route its transient popup into a browser tab.
+        if (googleAuthorizationPending && isBuilderAuthorizationPage()) return;
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
         if ("https".equals(scheme) && isInternalWebViewHost(uri.getHost())) {
             if (web != null) web.post(() -> web.loadUrl(uri.toString()));
