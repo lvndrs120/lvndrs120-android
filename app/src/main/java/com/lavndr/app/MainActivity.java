@@ -25,6 +25,8 @@ import androidx.webkit.WebViewFeature;
 import java.util.HashSet;
 import java.util.Set;
 import android.os.Bundle;
+import android.os.Parcel;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -377,13 +379,17 @@ public class MainActivity extends Activity {
         });
 
         refreshSessionRestoreScript();
-        if (state == null) {
+        boolean restoredWebState = false;
+        if (state != null) {
+            try { restoredWebState = web.restoreState(state) != null; } catch (Exception ignored) {}
+        } else {
+            restoredWebState = restorePersistedWebState();
+        }
+        if (!restoredWebState) {
             String deepLink = deepUrl(getIntent());
             String savedUrl = getSharedPreferences("web_session", MODE_PRIVATE).getString("last_trusted_url", "");
             String restoreUrl = isTrustedUrl(savedUrl) && !savedUrl.contains("/__offline__/") ? savedUrl : homeUrl();
             web.loadUrl(deepLink != null ? deepLink : restoreUrl);
-        } else {
-            web.restoreState(state);
         }
         pushHandler.postDelayed(pushPoll, 2500);
         pushHandler.postDelayed(sessionSavePoll, 8000);
@@ -902,12 +908,60 @@ public class MainActivity extends Activity {
         if (target != null && web != null) web.loadUrl(target);
     }
 
+    private void persistWebViewState() {
+        if (web == null) return;
+        try {
+            String url = web.getUrl();
+            if (!isTrustedUrl(url) || url.contains("/__offline__/")) return;
+            Bundle snapshot = new Bundle();
+            if (web.saveState(snapshot) == null) return;
+            Parcel parcel = Parcel.obtain();
+            try {
+                snapshot.writeToParcel(parcel, 0);
+                byte[] bytes = parcel.marshall();
+                // Keep the snapshot bounded; the URL fallback remains available if it is too large.
+                if (bytes.length > 900000) return;
+                String encoded = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                getSharedPreferences("web_session", MODE_PRIVATE).edit()
+                    .putString("last_trusted_url", url)
+                    .putString("webview_state_v1", encoded)
+                    .putLong("webview_state_saved_at", System.currentTimeMillis())
+                    .apply();
+            } finally { parcel.recycle(); }
+        } catch (Exception error) {
+            Log.w("LAVNDR_STATE", "Could not persist WebView navigation state.", error);
+        }
+    }
+
+    private boolean restorePersistedWebState() {
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences("web_session", MODE_PRIVATE);
+            String encoded = prefs.getString("webview_state_v1", "");
+            long savedAt = prefs.getLong("webview_state_saved_at", 0L);
+            if (encoded.isEmpty() || savedAt <= 0L || System.currentTimeMillis() - savedAt > 7L * 24L * 60L * 60L * 1000L) return false;
+            byte[] bytes = Base64.decode(encoded, Base64.NO_WRAP);
+            Parcel parcel = Parcel.obtain();
+            try {
+                parcel.unmarshall(bytes, 0, bytes.length);
+                parcel.setDataPosition(0);
+                Bundle snapshot = Bundle.CREATOR.createFromParcel(parcel);
+                snapshot.setClassLoader(getClassLoader());
+                return web.restoreState(snapshot) != null;
+            } finally { parcel.recycle(); }
+        } catch (Exception error) {
+            Log.w("LAVNDR_STATE", "Saved WebView state was unavailable; using trusted URL fallback.", error);
+            return false;
+        }
+    }
+
     @Override protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
         if (web != null) web.saveState(outState);
+        persistWebViewState();
+        super.onSaveInstanceState(outState);
     }
 
     @Override protected void onPause(){
+        persistWebViewState();
         try { if (web != null && isTrustedUrl(web.getUrl())) getSharedPreferences("web_session", MODE_PRIVATE).edit().putString("last_trusted_url", web.getUrl()).apply(); } catch (Exception ignored) {}
         saveSessionFromPage();
         super.onPause();
