@@ -420,14 +420,14 @@ public class MainActivity extends Activity {
     private void saveSessionJson(String raw){
         try {
             JSONObject src = new JSONObject(raw == null ? "{}" : raw), safe = new JSONObject();
-            for (String k : new String[]{"appb_token","appb_email","lavndr_token","lavndr_email"}) {
+            for (String k : new String[]{"appb_token","appb_email","lavndr_token","lavndr_email","mkv2_token","mkv2_email"}) {
                 String v = src.optString(k, "");
                 if (v.length() > 4096) v = "";
                 safe.put(k, v);
             }
             android.content.SharedPreferences prefs = getSharedPreferences("web_session", MODE_PRIVATE);
             String current = prefs.getString("builder_session", null);
-            boolean hasToken = !safe.optString("appb_token").isEmpty() || !safe.optString("lavndr_token").isEmpty();
+            boolean hasToken = !safe.optString("appb_token").isEmpty() || !safe.optString("lavndr_token").isEmpty() || !safe.optString("mkv2_token").isEmpty();
             if (hasToken) {
                 String updated = safe.toString();
                 if (!updated.equals(current)) {
@@ -454,9 +454,9 @@ public class MainActivity extends Activity {
         String saved = getSharedPreferences("web_session", MODE_PRIVATE).getString("builder_session", "{}");
         try {
             JSONObject data = new JSONObject(saved);
-            if (data.optString("appb_token").isEmpty() && data.optString("lavndr_token").isEmpty()) return;
+            if (data.optString("appb_token").isEmpty() && data.optString("lavndr_token").isEmpty() && data.optString("mkv2_token").isEmpty()) return;
             String script = "(function(){try{var s=window.sessionStorage,d=" + JSONObject.quote(saved) + ";"
-                + "['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){"
+                + "['appb_token','appb_email','lavndr_token','lavndr_email','mkv2_token','mkv2_email'].forEach(function(k){"
                 + "if(s.getItem(k)===null&&d[k])s.setItem(k,d[k]);});"
                 + "}catch(e){}})();";
             sessionRestoreScript = WebViewCompat.addDocumentStartJavaScript(
@@ -466,8 +466,8 @@ public class MainActivity extends Activity {
             Log.w("LAVNDR_SESSION", "Could not register document-start session restore.", error);
         }
     }
-    private void saveSessionFromPage(){if(web==null||!isTrustedOrigin())return;web.evaluateJavascript("(function(){try{var s=sessionStorage,l=localStorage,o={};['appb_token','appb_email','lavndr_token','lavndr_email'].forEach(function(k){o[k]=s.getItem(k)||l.getItem(k)||''});return JSON.stringify(o)}catch(e){return '{}'}})()",v->{try{Object d=new org.json.JSONTokener(v==null?"null":v).nextValue();if(d instanceof String)saveSessionJson((String)d);}catch(Exception ignored){}});}
-    private void installSessionPersistenceHook(){if(web==null||!isTrustedOrigin())return;String js="(function(){try{if(window.__lvnSessionHook)return;window.__lvnSessionHook=1;var s=sessionStorage,keys=['appb_token','appb_email','lavndr_token','lavndr_email'];var save=function(){var o={},l=window.localStorage;keys.forEach(function(k){o[k]=s.getItem(k)||l.getItem(k)||''});try{if(window.LavndrApp&&typeof window.LavndrApp.saveSession==='function')window.LavndrApp.saveSession(JSON.stringify(o));}catch(e){}};var notify=function(){try{if(window.LavndrApp&&typeof window.LavndrApp.sessionChanged==='function')window.LavndrApp.sessionChanged();}catch(e){}};var set=s.setItem.bind(s),rem=s.removeItem.bind(s),clr=s.clear?s.clear.bind(s):null;s.setItem=function(k,v){set(k,v);if(keys.indexOf(k)>=0)save();if((k==='lavndr_token'||k==='mkv2_token')&&v)notify()};s.removeItem=function(k){rem(k);if(k==='lavndr_token'||k==='mkv2_token')notify();if(keys.indexOf(k)>=0){if(!(s.getItem('appb_token')||s.getItem('lavndr_token'))){try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}else save()}};if(clr)s.clear=function(){clr();notify();try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}}catch(e){}})();";web.evaluateJavascript(js,null);}
+    private void saveSessionFromPage(){if(web==null||!isTrustedOrigin())return;web.evaluateJavascript("(function(){try{var s=sessionStorage,l=localStorage,o={};['appb_token','appb_email','lavndr_token','lavndr_email','mkv2_token','mkv2_email'].forEach(function(k){o[k]=s.getItem(k)||l.getItem(k)||''});return JSON.stringify(o)}catch(e){return '{}'}})()",v->{try{Object d=new org.json.JSONTokener(v==null?"null":v).nextValue();if(d instanceof String)saveSessionJson((String)d);}catch(Exception ignored){}});}
+    private void installSessionPersistenceHook(){if(web==null||!isTrustedOrigin())return;String js="(function(){try{if(window.__lvnSessionHook)return;window.__lvnSessionHook=1;var s=sessionStorage,keys=['appb_token','appb_email','lavndr_token','lavndr_email','mkv2_token','mkv2_email'];var save=function(){var o={},l=window.localStorage;keys.forEach(function(k){o[k]=s.getItem(k)||l.getItem(k)||''});try{if(window.LavndrApp&&typeof window.LavndrApp.saveSession==='function')window.LavndrApp.saveSession(JSON.stringify(o));}catch(e){}};var notify=function(){try{if(window.LavndrApp&&typeof window.LavndrApp.sessionChanged==='function')window.LavndrApp.sessionChanged();}catch(e){}};var set=s.setItem.bind(s),rem=s.removeItem.bind(s),clr=s.clear?s.clear.bind(s):null;s.setItem=function(k,v){set(k,v);if(keys.indexOf(k)>=0)save();if((k==='lavndr_token'||k==='mkv2_token')&&v)notify()};s.removeItem=function(k){rem(k);if(k==='lavndr_token'||k==='mkv2_token')notify();if(keys.indexOf(k)>=0){if(!(s.getItem('appb_token')||s.getItem('lavndr_token')||s.getItem('mkv2_token'))){try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}else save()}};if(clr)s.clear=function(){clr();notify();try{if(window.LavndrApp&&typeof window.LavndrApp.clearSavedSession==='function')window.LavndrApp.clearSavedSession();}catch(e){}}}catch(e){}})();";web.evaluateJavascript(js,null);}
 
     private void retryPushRegistration() {
         if (!App.initFirebase(this)) { setTokenError(App.initError); setLastRegister("none", false, -1, "FIREBASE_UNAVAILABLE"); return; }
