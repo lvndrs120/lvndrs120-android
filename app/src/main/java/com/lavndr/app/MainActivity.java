@@ -163,7 +163,7 @@ public class MainActivity extends Activity {
         catch (Exception ignored) {}
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setTextZoom(100); settings.setMediaPlaybackRequiresUserGesture(false); settings.setSupportMultipleWindows(false); settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setTextZoom(100); settings.setMediaPlaybackRequiresUserGesture(false); settings.setSupportMultipleWindows(true); settings.setJavaScriptCanOpenWindowsAutomatically(true);
         CookieManager.getInstance().setAcceptCookie(true); CookieManager.getInstance().setAcceptThirdPartyCookies(web,true); web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         settings.setCacheMode(online ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
         web.setBackgroundColor(Color.parseColor("#04040A"));
@@ -224,6 +224,29 @@ public class MainActivity extends Activity {
         }, "LavndrMkt");
 
         web.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
+                final WebView popup = new WebView(MainActivity.this);
+                popup.getSettings().setJavaScriptEnabled(true);
+                popup.setWebViewClient(new WebViewClient() {
+                    @Override public boolean shouldOverrideUrlLoading(WebView child, WebResourceRequest request) {
+                        Uri uri = request.getUrl();
+                        routePopupUrl(uri);
+                        child.post(() -> child.destroy());
+                        return true;
+                    }
+                    @SuppressWarnings("deprecation")
+                    @Override public boolean shouldOverrideUrlLoading(WebView child, String url) {
+                        Uri uri = Uri.parse(url);
+                        routePopupUrl(uri);
+                        child.post(() -> child.destroy());
+                        return true;
+                    }
+                });
+                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(popup);
+                resultMsg.sendToTarget();
+                return true;
+            }
             @Override public void onProgressChanged(WebView view,int progress){
                 if(pageProgress!=null&&!pageProgressFinished){
                     boolean splashVisible = splashOverlay != null && splashOverlay.getVisibility() == View.VISIBLE;
@@ -322,15 +345,11 @@ public class MainActivity extends Activity {
                 }
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
-                if (path.endsWith(".apk") || path.endsWith(".pdf")) {
-                    try { Intent external = new Intent(Intent.ACTION_VIEW, uri); external.setDataAndType(uri, path.endsWith(".apk") ? "application/vnd.android.package-archive" : "application/pdf"); startActivity(external); } catch (Exception ignored) {}
-                    return true;
-                }
-                if ("https".equals(uri.getScheme()) && isInternalWebViewHost(uri.getHost())) return false;
-                try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
-                return true;
+                return routeMainFrameUrl(request.getUrl());
+            }
+            @SuppressWarnings("deprecation")
+            @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return routeMainFrameUrl(Uri.parse(url));
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
@@ -744,9 +763,59 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean routeMainFrameUrl(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+        String host = uri.getHost();
+        if ("https".equals(scheme) && isInternalWebViewHost(host)) return false;
+        if ("http".equals(scheme) || "https".equals(scheme)) {
+            openInAppBrowser(uri);
+            return true;
+        }
+        if ("about".equals(scheme) || "javascript".equals(scheme) || "data".equals(scheme) || "blob".equals(scheme)) return false;
+        try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
+        return true;
+    }
+
+    private void routePopupUrl(Uri uri) {
+        if (uri == null) return;
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+        if ("https".equals(scheme) && isInternalWebViewHost(uri.getHost())) {
+            if (web != null) web.post(() -> web.loadUrl(uri.toString()));
+            return;
+        }
+        if ("http".equals(scheme) || "https".equals(scheme)) {
+            openInAppBrowser(uri);
+            return;
+        }
+        if (!"about".equals(scheme) && !"javascript".equals(scheme) && !"data".equals(scheme) && !"blob".equals(scheme)) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
+        }
+    }
+
+    private void openInAppBrowser(Uri uri) {
+        String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
+        if (path.endsWith(".apk")) {
+            try {
+                Intent install = new Intent(Intent.ACTION_VIEW, uri);
+                install.setDataAndType(uri, "application/vnd.android.package-archive");
+                startActivity(install);
+            } catch (Exception ignored) {}
+            return;
+        }
+        try {
+            new androidx.browser.customtabs.CustomTabsIntent.Builder()
+                .setShowTitle(true)
+                .build()
+                .launchUrl(MainActivity.this, uri);
+        } catch (Exception e) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
+        }
+    }
+
     private static boolean isInternalWebViewHost(String host) {
         if (host == null) return false;
-        return HOST.equals(host) || "github.com".equalsIgnoreCase(host)
+        return HOST.equalsIgnoreCase(host) || "github.com".equalsIgnoreCase(host)
             || "www.github.com".equalsIgnoreCase(host);
     }
 
