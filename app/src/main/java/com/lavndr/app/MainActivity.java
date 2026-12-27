@@ -337,6 +337,7 @@ public class MainActivity extends Activity {
                 if (isTrustedUrl(url) && !url.startsWith("https://lvndrs120.github.io/__offline__/")) {
                     lastPageUrl = url;
                     offlinePageShowing = false;
+                    try { getSharedPreferences("web_session", MODE_PRIVATE).edit().putString("last_trusted_url", url).apply(); } catch (Exception ignored) {}
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) { super.doUpdateVisitedHistory(view, url, isReload); currentPageUrl = url == null ? "" : url; }
@@ -378,7 +379,9 @@ public class MainActivity extends Activity {
         refreshSessionRestoreScript();
         if (state == null) {
             String deepLink = deepUrl(getIntent());
-            web.loadUrl(deepLink != null ? deepLink : homeUrl());
+            String savedUrl = getSharedPreferences("web_session", MODE_PRIVATE).getString("last_trusted_url", "");
+            String restoreUrl = isTrustedUrl(savedUrl) && !savedUrl.contains("/__offline__/") ? savedUrl : homeUrl();
+            web.loadUrl(deepLink != null ? deepLink : restoreUrl);
         } else {
             web.restoreState(state);
         }
@@ -581,7 +584,18 @@ public class MainActivity extends Activity {
         return out.toString();
     }
     public static void onFcmTokenChanged(String token) { MainActivity activity = activeInstance; if (activity != null) activity.runOnUiThread(() -> { activity.fcmToken = token == null ? "" : token; activity.tokenError = ""; activity.registerPushFromPage(true); }); }
-    @Override protected void onResume() { super.onResume(); registerPushFromPage(); }
+    @Override protected void onResume() {
+        super.onResume();
+        registerPushFromPage();
+        if (web != null) {
+            refreshSessionRestoreScript();
+            web.postDelayed(() -> {
+                if (web == null || !isTrustedOrigin()) return;
+                saveSessionFromPage();
+                web.evaluateJavascript("try{window.dispatchEvent(new Event('lvndr:app-resumed'))}catch(e){}", null);
+            }, 250);
+        }
+    }
 
     private void beginGoogleSignIn() {
         if (web == null || isFinishing()) return;
@@ -896,7 +910,11 @@ public class MainActivity extends Activity {
         if (web != null) web.saveState(outState);
     }
 
-    @Override protected void onPause(){saveSessionFromPage();super.onPause();}
+    @Override protected void onPause(){
+        try { if (web != null && isTrustedUrl(web.getUrl())) getSharedPreferences("web_session", MODE_PRIVATE).edit().putString("last_trusted_url", web.getUrl()).apply(); } catch (Exception ignored) {}
+        saveSessionFromPage();
+        super.onPause();
+    }
     @Override protected void onDestroy() {
         pushHandler.removeCallbacksAndMessages(null);
         if(connectivityManager!=null&&networkCallback!=null){try{connectivityManager.unregisterNetworkCallback(networkCallback);}catch(Exception ignored){}networkCallback=null;}
