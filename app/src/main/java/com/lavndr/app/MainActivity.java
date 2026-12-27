@@ -173,6 +173,21 @@ public class MainActivity extends Activity {
             @JavascriptInterface public void sessionChanged() { runOnUiThread(() -> registerPushFromPage(false)); }
             @JavascriptInterface public String pushStatus() { return pushStatusJson(); }
             @JavascriptInterface public boolean isApp() { return true; }
+            @JavascriptInterface public void externalActionCompleted(String status) {
+                if (!isTrustedOrigin()) return;
+                String safe = "success".equalsIgnoreCase(status) ? "success"
+                    : ("cancelled".equalsIgnoreCase(status) ? "cancelled" : "failed");
+                final String result = safe;
+                runOnUiThread(() -> {
+                    try {
+                        Intent back = new Intent(MainActivity.this, MainActivity.class);
+                        back.setAction(Intent.ACTION_VIEW);
+                        back.setData(Uri.parse(SCHEME + "://return?status=" + result));
+                        back.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        startActivity(back);
+                    } catch (Exception ignored) {}
+                });
+            }
             @JavascriptInterface public void retry() { runOnUiThread(() -> retryCurrentPage()); }
             @JavascriptInterface public String getSavedSession() { try { return isTrustedOrigin() ? getSharedPreferences("web_session", MODE_PRIVATE).getString("builder_session", "{}") : "{}"; } catch (Exception ignored) { return "{}"; } }
             @JavascriptInterface public void saveSession(String value) { try { if (isTrustedOrigin()) saveSessionJson(value); } catch (Exception ignored) {} }
@@ -815,8 +830,7 @@ public class MainActivity extends Activity {
 
     private static boolean isInternalWebViewHost(String host) {
         if (host == null) return false;
-        return HOST.equalsIgnoreCase(host) || "github.com".equalsIgnoreCase(host)
-            || "www.github.com".equalsIgnoreCase(host);
+        return HOST.equalsIgnoreCase(host);
     }
 
     private static boolean allowedHost(String host) {
