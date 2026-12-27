@@ -328,7 +328,7 @@ public class MainActivity extends Activity {
                     try { Intent external = new Intent(Intent.ACTION_VIEW, uri); external.setDataAndType(uri, path.endsWith(".apk") ? "application/vnd.android.package-archive" : "application/pdf"); startActivity(external); } catch (Exception ignored) {}
                     return true;
                 }
-                if ("https".equals(uri.getScheme()) && allowedHost(uri.getHost())) return false;
+                if ("https".equals(uri.getScheme()) && isInternalWebViewHost(uri.getHost())) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
                 return true;
             }
@@ -742,6 +742,12 @@ public class MainActivity extends Activity {
                 .setPositiveButton("حسناً", (dialog, which) -> dialog.dismiss())
                 .show();
         });
+    }
+
+    private static boolean isInternalWebViewHost(String host) {
+        if (host == null) return false;
+        return HOST.equals(host) || "github.com".equalsIgnoreCase(host)
+            || "www.github.com".equalsIgnoreCase(host);
     }
 
     private static boolean allowedHost(String host) {
