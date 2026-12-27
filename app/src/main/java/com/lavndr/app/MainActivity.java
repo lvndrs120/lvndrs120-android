@@ -954,13 +954,22 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void flushPageState(){
+        if(web==null||!isTrustedOrigin())return;
+        try {
+            web.evaluateJavascript("try{if(window.LvndrPageState&&typeof window.LvndrPageState.save==='function')window.LvndrPageState.save()}catch(e){}", null);
+        } catch(Exception ignored) {}
+    }
+
     @Override protected void onSaveInstanceState(Bundle outState) {
+        flushPageState();
         if (web != null) web.saveState(outState);
         persistWebViewState();
         super.onSaveInstanceState(outState);
     }
 
     @Override protected void onPause(){
+        flushPageState();
         persistWebViewState();
         try { if (web != null && isTrustedUrl(web.getUrl())) getSharedPreferences("web_session", MODE_PRIVATE).edit().putString("last_trusted_url", web.getUrl()).apply(); } catch (Exception ignored) {}
         saveSessionFromPage();
