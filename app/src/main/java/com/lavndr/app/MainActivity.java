@@ -834,8 +834,41 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { return null; }
     }
 
+    private boolean isExternalReturnIntent(Intent intent) {
+        try {
+            Uri data = intent == null ? null : intent.getData();
+            if (data == null || !SCHEME.equalsIgnoreCase(data.getScheme())) return false;
+            return "return".equalsIgnoreCase(data.getHost())
+                || "/return".equalsIgnoreCase(data.getPath());
+        } catch (Exception ignored) { return false; }
+    }
+
+    private void handleExternalReturn(Intent intent) {
+        if (web == null) return;
+        String status = "completed";
+        try {
+            Uri data = intent == null ? null : intent.getData();
+            String supplied = data == null ? null : data.getQueryParameter("status");
+            if ("success".equalsIgnoreCase(supplied)
+                || "cancelled".equalsIgnoreCase(supplied)
+                || "failed".equalsIgnoreCase(supplied)) status = supplied.toLowerCase(java.util.Locale.ROOT);
+        } catch (Exception ignored) {}
+        final String safeStatus = status;
+        web.post(() -> {
+            if (web == null) return;
+            String js = "window.dispatchEvent(new CustomEvent('lvndr:external-return',{detail:{status:"
+                + JSONObject.quote(safeStatus) + "}}));";
+            web.evaluateJavascript(js, null);
+        });
+    }
+
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
+        if (isExternalReturnIntent(intent)) {
+            handleExternalReturn(intent);
+            return;
+        }
         String target = deepUrl(intent);
         if (target != null && web != null) web.loadUrl(target);
     }
