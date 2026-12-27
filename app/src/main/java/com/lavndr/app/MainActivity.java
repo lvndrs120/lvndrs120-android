@@ -652,7 +652,8 @@ public class MainActivity extends Activity {
                 "https://www.googleapis.com/auth/script.projects",
                 "https://www.googleapis.com/auth/script.deployments",
                 "https://www.googleapis.com/auth/spreadsheets",
-                "https://www.googleapis.com/auth/drive.file"
+                "https://www.googleapis.com/auth/drive.file",
+                "https://www.googleapis.com/auth/userinfo.email"
             ));
             java.util.List<Scope> scopes = new java.util.ArrayList<>();
             if (requestedScopes != null) {
