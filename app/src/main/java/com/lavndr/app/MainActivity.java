@@ -1,7 +1,11 @@
 package com.lavndr.app;
 
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.content.IntentSender;
 import android.graphics.Color;
 import android.net.Uri;
@@ -25,6 +29,8 @@ import androidx.webkit.WebViewFeature;
 import java.util.HashSet;
 import java.util.Set;
 import android.os.Bundle;
+import android.os.Environment;
+import android.database.Cursor;
 import android.os.Parcel;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
@@ -76,6 +82,8 @@ public class MainActivity extends Activity {
     private final Runnable progressHideRunnable = () -> { if(pageProgress!=null) pageProgress.setVisibility(View.GONE); };
     private final Runnable splashTimeout = () -> hideSplash();
     private ValueCallback<Uri[]> fileChooserCallback;
+    private BroadcastReceiver apkDownloadReceiver;
+    private long pendingApkDownloadId = -1L;
     private static final int REQUEST_FILE_CHOOSER = 1208;
     private final Handler pushHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService pushExecutor = Executors.newSingleThreadExecutor();
@@ -832,11 +840,7 @@ public class MainActivity extends Activity {
     private void openInAppBrowser(Uri uri) {
         String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
         if (path.endsWith(".apk")) {
-            try {
-                Intent install = new Intent(Intent.ACTION_VIEW, uri);
-                install.setDataAndType(uri, "application/vnd.android.package-archive");
-                startActivity(install);
-            } catch (Exception ignored) {}
+            downloadAndInstallApk(uri);
             return;
         }
         try {
@@ -847,6 +851,103 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
         }
+    }
+
+    private void downloadAndInstallApk(Uri remoteUri) {
+        if (remoteUri == null || !"https".equalsIgnoreCase(remoteUri.getScheme())
+            || !"github.com".equalsIgnoreCase(remoteUri.getHost())
+            || remoteUri.getPath() == null
+            || !remoteUri.getPath().toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
+            showApkDownloadMessage("رابط تنزيل APK غير صالح.");
+            return;
+        }
+
+        try {
+            DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (manager == null) {
+                showApkDownloadMessage("خدمة التنزيل غير متاحة على هذا الجهاز.");
+                return;
+            }
+
+            if (apkDownloadReceiver == null) {
+                apkDownloadReceiver = new BroadcastReceiver() {
+                    @Override public void onReceive(Context context, Intent intent) {
+                        if (intent == null || !DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction())) return;
+                        long completedId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+                        if (completedId != pendingApkDownloadId) return;
+
+                        DownloadManager.Query query = new DownloadManager.Query().setFilterById(completedId);
+                        try (Cursor cursor = manager.query(query)) {
+                            if (cursor == null || !cursor.moveToFirst()) {
+                                showApkDownloadMessage("تعذّر التحقق من اكتمال تنزيل APK.");
+                                pendingApkDownloadId = -1L;
+                                return;
+                            }
+                            int statusIndex = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS);
+                            int reasonIndex = cursor.getColumnIndex(DownloadManager.COLUMN_REASON);
+                            int status = statusIndex >= 0 ? cursor.getInt(statusIndex) : -1;
+                            int reason = reasonIndex >= 0 ? cursor.getInt(reasonIndex) : -1;
+                            pendingApkDownloadId = -1L;
+
+                            if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                                Uri localUri = manager.getUriForDownloadedFile(completedId);
+                                if (localUri == null) {
+                                    showApkDownloadMessage("اكتمل التنزيل، لكن تعذّر فتح ملف APK.");
+                                    return;
+                                }
+                                try {
+                                    Intent install = new Intent(Intent.ACTION_VIEW);
+                                    install.setDataAndType(localUri, "application/vnd.android.package-archive");
+                                    install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                    startActivity(install);
+                                } catch (Exception installError) {
+                                    showApkDownloadMessage("تم تنزيل APK، لكن تعذّر فتح مثبّت التطبيقات.");
+                                }
+                            } else {
+                                showApkDownloadMessage("فشل تنزيل APK. رمز الخطأ: " + reason);
+                            }
+                        } catch (Exception error) {
+                            pendingApkDownloadId = -1L;
+                            showApkDownloadMessage("حدث خطأ أثناء التحقق من تنزيل APK.");
+                        }
+                    }
+                };
+                ContextCompat.registerReceiver(
+                    this,
+                    apkDownloadReceiver,
+                    new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                    ContextCompat.RECEIVER_EXPORTED
+                );
+            }
+
+            DownloadManager.Request request = new DownloadManager.Request(remoteUri);
+            request.setMimeType("application/vnd.android.package-archive");
+            request.setTitle("تنزيل تطبيق LAVNDR120");
+            request.setDescription("جارٍ تنزيل ملف APK...");
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setAllowedOverMetered(true);
+            request.setAllowedOverRoaming(false);
+            request.setDestinationInExternalFilesDir(
+                this,
+                Environment.DIRECTORY_DOWNLOADS,
+                "LAVNDR120-" + System.currentTimeMillis() + ".apk"
+            );
+
+            pendingApkDownloadId = manager.enqueue(request);
+            showApkDownloadMessage("بدأ تنزيل APK. ستظهر حالة التنزيل في إشعارات الهاتف.");
+        } catch (Exception error) {
+            pendingApkDownloadId = -1L;
+            showApkDownloadMessage("تعذّر بدء تنزيل APK. تحقق من اتصال الإنترنت ومساحة الهاتف.");
+            Log.e("LAVNDR_APK", "Could not enqueue APK download.", error);
+        }
+    }
+
+    private void showApkDownloadMessage(String message) {
+        runOnUiThread(() -> android.widget.Toast.makeText(
+            MainActivity.this,
+            message,
+            android.widget.Toast.LENGTH_LONG
+        ).show());
     }
 
     private static boolean isInternalWebViewHost(String host) {
@@ -980,6 +1081,7 @@ public class MainActivity extends Activity {
         if(connectivityManager!=null&&networkCallback!=null){try{connectivityManager.unregisterNetworkCallback(networkCallback);}catch(Exception ignored){}networkCallback=null;}
         if(android.os.Build.VERSION.SDK_INT>=33&&predictiveBackCallback!=null){try{getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(predictiveBackCallback);}catch(Exception ignored){}predictiveBackCallback=null;}
         if (fileChooserCallback != null) { fileChooserCallback.onReceiveValue(null); fileChooserCallback = null; }
+        if (apkDownloadReceiver != null) { try { unregisterReceiver(apkDownloadReceiver); } catch (Exception ignored) {} apkDownloadReceiver = null; }
         if (web != null) { web.stopLoading(); web.removeAllViews(); web.destroy(); web = null; }
         if (activeInstance == this) activeInstance = null;
         pushExecutor.shutdownNow(); super.onDestroy();
