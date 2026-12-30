@@ -840,7 +840,7 @@ public class MainActivity extends Activity {
     private void openInAppBrowser(Uri uri) {
         String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
         if (path.endsWith(".apk")) {
-            downloadAndInstallApk(uri);
+            downloadApk(uri);
             return;
         }
         try {
@@ -853,7 +853,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void downloadAndInstallApk(Uri remoteUri) {
+    private void downloadApk(Uri remoteUri) {
         if (remoteUri == null || !"https".equalsIgnoreCase(remoteUri.getScheme())
             || !"github.com".equalsIgnoreCase(remoteUri.getHost())
             || remoteUri.getPath() == null
