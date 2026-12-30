@@ -878,37 +878,25 @@ public class MainActivity extends Activity {
 
                         DownloadManager.Query query = new DownloadManager.Query().setFilterById(completedId);
                         try (Cursor cursor = manager.query(query)) {
+                            pendingApkDownloadId = -1L;
                             if (cursor == null || !cursor.moveToFirst()) {
                                 showApkDownloadMessage("تعذّر التحقق من اكتمال تنزيل APK.");
-                                pendingApkDownloadId = -1L;
                                 return;
                             }
                             int statusIndex = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS);
                             int reasonIndex = cursor.getColumnIndex(DownloadManager.COLUMN_REASON);
                             int status = statusIndex >= 0 ? cursor.getInt(statusIndex) : -1;
                             int reason = reasonIndex >= 0 ? cursor.getInt(reasonIndex) : -1;
-                            pendingApkDownloadId = -1L;
 
                             if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                                Uri localUri = manager.getUriForDownloadedFile(completedId);
-                                if (localUri == null) {
-                                    showApkDownloadMessage("اكتمل التنزيل، لكن تعذّر فتح ملف APK.");
-                                    return;
-                                }
-                                try {
-                                    Intent install = new Intent(Intent.ACTION_VIEW);
-                                    install.setDataAndType(localUri, "application/vnd.android.package-archive");
-                                    install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                    startActivity(install);
-                                } catch (Exception installError) {
-                                    showApkDownloadMessage("تم تنزيل APK، لكن تعذّر فتح مثبّت التطبيقات.");
-                                }
+                                showApkDownloadMessage("اكتمل تنزيل APK. ستجده في مجلد التنزيلات.");
                             } else {
                                 showApkDownloadMessage("فشل تنزيل APK. رمز الخطأ: " + reason);
                             }
                         } catch (Exception error) {
                             pendingApkDownloadId = -1L;
                             showApkDownloadMessage("حدث خطأ أثناء التحقق من تنزيل APK.");
+                            Log.e("LAVNDR_APK", "Could not inspect APK download result.", error);
                         }
                     }
                 };
@@ -923,18 +911,17 @@ public class MainActivity extends Activity {
             DownloadManager.Request request = new DownloadManager.Request(remoteUri);
             request.setMimeType("application/vnd.android.package-archive");
             request.setTitle("تنزيل تطبيق LAVNDR120");
-            request.setDescription("جارٍ تنزيل ملف APK...");
+            request.setDescription("جارٍ تنزيل ملف APK إلى مجلد التنزيلات...");
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             request.setAllowedOverMetered(true);
             request.setAllowedOverRoaming(false);
-            request.setDestinationInExternalFilesDir(
-                this,
+            request.setDestinationInExternalPublicDir(
                 Environment.DIRECTORY_DOWNLOADS,
                 "LAVNDR120-" + System.currentTimeMillis() + ".apk"
             );
 
             pendingApkDownloadId = manager.enqueue(request);
-            showApkDownloadMessage("بدأ تنزيل APK. ستظهر حالة التنزيل في إشعارات الهاتف.");
+            showApkDownloadMessage("بدأ تنزيل APK. ستجد الملف في مجلد التنزيلات بعد اكتماله.");
         } catch (Exception error) {
             pendingApkDownloadId = -1L;
             showApkDownloadMessage("تعذّر بدء تنزيل APK. تحقق من اتصال الإنترنت ومساحة الهاتف.");
